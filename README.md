@@ -32,14 +32,17 @@ Dikembangkan oleh **Tim Class DOS (TRPL 1D — Kelompok 4)**.
 
 ## Unduh ISO Final
 
-File `.iso` final tidak disimpan di dalam repositori Git (karena batas ukuran file GitHub) dan akan dipublikasikan melalui tautan eksternal (SourceForge / Internet Archive) setelah proses build rilis selesai.
+File `.iso` final tidak disimpan di dalam repositori Git (karena batas ukuran file GitHub) dan sudah dipublikasikan melalui tautan eksternal (SourceForge / Internet Archive) setelah proses build rilis selesai.
 
+- **SourceForge:** [class-dos-1.0.0-ijen-amd64.iso](https://sourceforge.net/projects/classdos/files/1.0.0-ijen/class-dos-1.0.0-ijen-amd64.iso/download)
+- **Mirror Google Drive:** [class-dos-1.0.0-ijen-amd64.iso](https://drive.google.com/uc?export=download&id=1KQX9TqpxhtPzvajevDFdioGLAOFoFRcq)
+- **Website resmi:** [classdos.cv/download](https://classdos.cv/download)
 - Detail tautan unduh & checksum: [`release/lokasi-ISO.txt`](release/lokasi-ISO.txt)
 - Catatan rilis lengkap: [`release/release-notes.md`](release/release-notes.md)
 
 Verifikasi integritas ISO sebelum dipasang:
 ```bash
-sha256sum -c class-dos-1.0.0-amd64.iso.sha256
+sha256sum -c class-dos-1.0.0-ijen-amd64.iso.sha256
 ```
 
 ---
@@ -49,14 +52,17 @@ sha256sum -c class-dos-1.0.0-amd64.iso.sha256
 ```text
 ├── src/
 │   ├── bin/          # Aplikasi & skrip Class DOS (DevHub, Control Panel, CLI, FB handoff, acceptance test)
-│   ├── libexec/      # Privileged helper tervalidasi ketat (classdos-devhub-helper)
-│   └── desktop/      # Desktop launcher & ikon SVG kustom (devhub.svg)
-├── config/           # Konfigurasi os-release, sudoers.d, sysctl.d, journald, & systemd drop-ins
+│   ├── control-panel/ # Class DOS Control Panel (HTML/CSS/JS)
+│   ├── devhub/       # Class DOS DevHub + privileged helper (classdos-devhub-helper)
+│   ├── lib/          # Library bersama (tema)
+│   └── tools/        # Skrip build ISO, verifikasi, & screenshot
+├── config/           # Konfigurasi sistem (APT, KDE, GRUB, SDDM, Plymouth, systemd, UFW, skel)
 ├── welcome/          # Halaman sambutan & panduan luring (HTML/CSS)
-├── packages/         # Daftar paket custom (custom.list)
+├── packages/         # Paket .deb classdos-devhub (DEBIAN, polkit, desktop entry)
 ├── tests/            # Automated acceptance & security test suite
 ├── docs/             # Arsitektur, component register, panduan pengguna, & laporan pengujian
 ├── release/          # Release notes & lokasi distribusi ISO
+├── theme/            # Tema KDE Plasma (QML)
 └── assets/           # Screenshot asli runtime Class DOS
 ```
 
@@ -81,6 +87,8 @@ Lihat laporan pengujian lengkap di [`docs/testing.md`](docs/testing.md).
 - [Panduan Pengguna & Troubleshooting](docs/user-guide.md)
 - [Laporan Pengujian](docs/testing.md)
 - [Atribusi Pihak Ketiga](THIRD_PARTY_NOTICES.md)
+- [Panduan Berkontribusi](CONTRIBUTING.md)
+- [Kebijakan Keamanan](SECURITY.md)
 
 ---
 
