@@ -6,6 +6,14 @@
 **Citra ISO:** `class-dos-1.0.0-ijen-amd64.iso` (**4.1 GB**, Hybrid BIOS + UEFI, `zstd`)  
 **SHA-256:** `dbbc4aa7842ce2c0535b1c20da84d4dda785bd48b2dc71448c204fa47c86e467`
 
+## Unduh ISO
+
+- **SourceForge:** [class-dos-1.0.0-ijen-amd64.iso](https://sourceforge.net/projects/classdos/files/1.0.0-ijen/class-dos-1.0.0-ijen-amd64.iso/download)
+- **Mirror Google Drive:** [class-dos-1.0.0-ijen-amd64.iso](https://drive.google.com/uc?export=download&id=1KQX9TqpxhtPzvajevDFdioGLAOFoFRcq)
+- **Website resmi:** [classdos.cv/download](https://classdos.cv/download)
+
+Verifikasi checksum SHA-256 di atas setelah mengunduh (lihat juga [`lokasi-ISO.txt`](lokasi-ISO.txt)).
+
 ## Fitur Utama Rilis 1.0.0 (Ijen)
 - **Class DOS DevHub**: Aplikasi manajemen stack lokal dengan System Tray, pengelompokan *Layanan Berjalan*, *Terpasang*, *Tersedia untuk Diinstal*, *Pengaturan*, 1-klik install/uninstall 15 modul (Docker, Nginx, PostgreSQL, Redis, Go, OpenJDK, GitHub CLI, phpMyAdmin, dll.), Quick Setup DB/Web, serta manajemen multi-versi side-by-side (PHP 7.4–8.4, Node.js 18–24, OpenJDK 8–21, Go 1.22–1.24, Python 3.11–3.13) dengan perpindahan tab halus (`~11 ms`).
 - **Editor & Browser Native Siap Pakai**: **Visual Studio Code `1.150.0`** resmi Microsoft (terpin di Dock dengan tema gelap & font `IBM Plex Mono`) dan **Mozilla Firefox `162.0`** paket `.deb` native (tanpa Snap, siap luring di mode Live maupun pasca-install).
