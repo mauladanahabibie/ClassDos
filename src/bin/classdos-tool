@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -u
+
+BOLD="\033[1m"
+DIM="\033[2m"
+GREEN="\033[32m"
+ROSE="\033[31m"
+BLUE="\033[94m"
+CYAN="\033[36m"
+RESET="\033[0m"
+
+cmd="${1:-help}"
+
+show_help() {
+  clear
+  printf "\n  ${BOLD}Class DOS v1.0.0 (Ijen) — Terminal Shortcuts${RESET}\n"
+  printf "  ${DIM}TRPL 1D — Kelompok 4 • Offline-ready Web Dev Environment${RESET}\n"
+  printf "  ${DIM}──────────────────────────────────────────────────────────────────${RESET}\n\n"
+  printf "  ${BLUE}F1${RESET}  Help    Show this shortcut & command reference\n"
+  printf "  ${BLUE}F2${RESET}  Shell   Open / return to interactive zsh in ~/workspace/classdos-web\n"
+  printf "  ${BLUE}F3${RESET}  Server  Inspect Apache2, MariaDB & local dev server (:5173)\n"
+  printf "  ${BLUE}F4${RESET}  Log     Inspect recent Apache2 & MariaDB service logs\n"
+  printf "  ${ROSE}F5${RESET}  Exit    Close current terminal session cleanly\n\n"
+  printf "  ${BOLD}Quick Commands:${RESET}\n"
+  printf "  ${CYAN}classdos status${RESET}           System & service status summary\n"
+  printf "  ${CYAN}fastfetch${RESET}                 Hardware & OS info\n"
+  printf "  ${CYAN}cd ~/workspace/classdos-web && npm run dev${RESET}  Start dev server (:5173)\n\n"
+  printf "  ${DIM}Press q or Esc to close...${RESET}"
+  while IFS= read -rsn1 key; do
+    [[ "$key" == "q" || "$key" == "Q" || "$key" == $'\e' || "$key" == "" ]] && break
+  done
+}
+
+run_shell() {
+  local ws="$HOME/workspace/classdos-web"
+  [[ -d "$ws" ]] || ws="$HOME"
+  if [[ -n "${TMUX:-}" ]]; then
+    local cur_idx
+    cur_idx="$(tmux display-message -p '#{window_index}')"
+    if [[ "$cur_idx" != "0" ]]; then
+      tmux select-window -t 0
+    else
+      tmux send-keys "cd \"$ws\"" C-m
+    fi
+  fi
+}
+
+svc_line() {
+  local label="$1" unit="$2" port="$3"
+  local st
+  st="$(systemctl is-active "$unit" 2>/dev/null || echo inactive)"
+  if [[ "$st" == "active" ]]; then
+    printf "  ${GREEN}[✓]${RESET} %-14s : running (port %s)\n" "$label" "$port"
+  else
+    printf "  ${ROSE}[✗]${RESET} %-14s : %s\n" "$label" "$st"
+  fi
+}
+
+show_server() {
+  local ws="$HOME/workspace/classdos-web"
+  while true; do
+    clear
+    printf "\n  ${BOLD}Class DOS — Live Server Status${RESET}\n"
+    printf "  ${DIM}────────────────────────────────────────────────────────────────────${RESET}\n\n"
+    svc_line "Apache2" "apache2" "80"
+    svc_line "MariaDB" "mariadb" "3306"
+    if ss -tln 2>/dev/null | grep -q ":5173 "; then
+      printf "  ${GREEN}[✓]${RESET} %-14s : running (http://localhost:5173/)\n" "Dev Server"
+    else
+      printf "  ${DIM}[·]${RESET} %-14s : stopped (run npm run dev in ~/workspace/classdos-web)\n" "Dev Server"
+    fi
+    printf "\n  ${BOLD}Workspace:${RESET} %s\n" "$ws"
+    printf "  ${BOLD}Node.js  :${RESET} %s\n\n" "$(node -v 2>/dev/null || echo not installed)"
+    printf "  ${BLUE}[d]${RESET} Start npm run dev in new window   ${BLUE}[r]${RESET} Refresh   ${DIM}[q/Esc] Close${RESET}\n"
+    IFS= read -rsn1 key || break
+    case "$key" in
+      r|R) continue ;;
+      d|D)
+        if [[ -n "${TMUX:-}" && -d "$ws" ]]; then
+          tmux new-window -c "$ws" -n "dev" "npm run dev; exec /usr/bin/zsh -i"
+        fi
+        break
+        ;;
+      q|Q|$'\e') break ;;
+    esac
+  done
+}
+
+show_log() {
+  while true; do
+    clear
+    printf "\n  ${BOLD}Class DOS — Recent Service Logs (Apache2 & MariaDB)${RESET}\n"
+    printf "  ${DIM}──────────────────────────────────────────────────────────────────────────────${RESET}\n"
+    journalctl -u apache2 -u mariadb -n 16 --no-pager --output=short 2>/dev/null | sed 's/^/  /' || echo "  (No systemd journal entries readable)"
+    printf "\n  ${BLUE}[r]${RESET} Refresh   ${DIM}[q/Esc] Close${RESET}\n"
+    IFS= read -rsn1 key || break
+    case "$key" in
+      r|R) continue ;;
+      q|Q|$'\e') break ;;
+    esac
+  done
+}
+
+case "$cmd" in
+  help) show_help ;;
+  shell) run_shell ;;
+  server) show_server ;;
+  log) show_log ;;
+  *) show_help ;;
+esac

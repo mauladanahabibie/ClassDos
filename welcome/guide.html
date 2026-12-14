@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Panduan Kerja — Class DOS 1.0.0 (Ijen)</title>
+  <link rel="stylesheet" href="classdos-docs.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Navigasi Dokumentasi">
+      <a class="brand" href="welcome.html">
+        <img src="dos-white-tight.png" alt="Class DOS" />
+        <div>
+          <div class="brand-name">Class DOS</div>
+          <div class="brand-sub">v1.0.0 (Ijen)</div>
+        </div>
+      </a>
+
+      <div class="nav-group">
+        <div class="nav-label">Halaman</div>
+        <ul class="nav-list">
+          <li><a href="welcome.html">Ringkasan</a></li>
+          <li><a href="guide.html" class="active">Panduan Kerja</a></li>
+        </ul>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">Daftar Isi</div>
+        <ul class="nav-list" id="toc-list">
+          <li><a href="#task-1"><span class="nav-num">01</span>Siapkan workspace web</a></li>
+          <li><a href="#task-2"><span class="nav-num">02</span>Cek server &amp; tools</a></li>
+          <li><a href="#task-3"><span class="nav-num">03</span>Panduan tim</a></li>
+          <li><a href="#shortcuts"><span class="nav-num">04</span>Pintasan terminal</a></li>
+          <li><a href="#troubleshooting"><span class="nav-num">05</span>Pemecahan masalah</a></li>
+        </ul>
+      </div>
+
+      <div class="sidebar-foot">
+        <strong>TRPL 1D — Kelompok 4</strong>
+        KDE Edition • Berbasis Ubuntu 24.04<br />
+        Mode luring siap pakai
+      </div>
+    </aside>
+
+    <main class="content-wrap">
+      <header class="page-header">
+        <div class="kicker">
+          <span>Dokumentasi Lokal</span>
+          <span class="kicker-sep">/</span>
+          <span class="kicker-muted">Class DOS 1.0.0 (Ijen)</span>
+        </div>
+        <h1>Panduan Alur Kerja Web Development</h1>
+        <p class="lead">
+          Referensi praktis untuk menyiapkan proyek di workspace lokal, memeriksa layanan Apache2 dan MariaDB,
+          serta menjalankan alur kerja tim tanpa bergantung pada koneksi internet.
+        </p>
+      </header>
+
+      <section id="task-1" class="doc-section">
+        <div class="section-head">
+          <span class="section-idx">01</span>
+          <h2>Siapkan workspace web</h2>
+        </div>
+        <p>
+          Direktori proyek utama telah disiapkan di <code>~/workspace/classdos-web</code> sebagai repositori
+          Git aktif pada cabang <code>main</code> lengkap dengan <strong>Vite 5.4</strong> (<code>node_modules</code> sudah terpasang luring).
+        </p>
+
+        <h3>Masuk ke workspace dan periksa struktur proyek</h3>
+        <div class="code-block">
+          <div class="code-bar">
+            <span>zsh — ~/workspace/classdos-web</span>
+            <button class="copy-btn" type="button" data-copy="cd ~/workspace/classdos-web && ls -la">Salin</button>
+          </div>
+          <pre><code><span class="tok-prompt">→</span> cd ~/workspace/classdos-web &amp;&amp; ls -la
+<span class="tok-dim">.git  index.html  node_modules/  package.json  src/  vite.config.js</span></code></pre>
+        </div>
+
+        <h3>Jalankan dev server lokal (port 5173)</h3>
+        <p>
+          Jalankan perintah berikut di tab <code>npm run dev</code> pada Konsole. Server langsung melayani berkas
+          di <code>index.html</code>, <code>src/style.css</code>, dan <code>src/main.js</code> dengan Vite HMR secara luring.
+        </p>
+        <div class="code-block">
+          <div class="code-bar">
+            <span>zsh — ~/workspace/classdos-web</span>
+            <button class="copy-btn" type="button" data-copy="npm run dev">Salin</button>
+          </div>
+          <pre><code><span class="tok-prompt">→</span> npm run dev
+<span class="tok-dim">VITE v5.4.21  ready in 140 ms</span>
+<span class="tok-dim">➜  Local:</span>   <span class="tok-url">http://localhost:5173/</span></code></pre>
+        </div>
+
+        <p>
+          Untuk proyek PHP atau halaman statis yang disajikan lewat Apache2, tempatkan berkas di
+          <code>/var/www/html/</code> lalu buka <code>http://localhost</code> di Firefox.
+        </p>
+
+        <div class="callout">
+          <div class="callout-title">Konfirmasi cabang Git</div>
+          Saat berada di dalam <code>~/workspace/classdos-web</code>, prompt Zsh menampilkan
+          <code>→ classdos-web git:(main)</code> dan tanda <code>✕</code> merah apabila ada perubahan yang belum di-commit.
+        </div>
+      </section>
+
+      <section id="task-2" class="doc-section">
+        <div class="section-head">
+          <span class="section-idx">02</span>
+          <h2>Cek kesiapan server &amp; tools</h2>
+        </div>
+        <p>
+          Gunakan perintah <code>classdos status</code> di Konsole untuk memeriksa kondisi layanan web,
+          database, versi runtime, dan penggunaan resource secara langsung dari sistem.
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar">
+            <span>zsh — pemeriksaan sistem</span>
+            <button class="copy-btn" type="button" data-copy="classdos status">Salin</button>
+          </div>
+          <pre><code><span class="tok-prompt">→</span> classdos status</code></pre>
+        </div>
+
+        <h3>Komponen terpasang pada Class DOS 1.0.0 (Ijen)</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Komponen</th>
+              <th>Versi / Alamat</th>
+              <th>Keterangan</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Apache2</td>
+              <td><code>2.4.58</code> • <code>127.0.0.1:80</code></td>
+              <td>Web server lokal untuk proyek statis &amp; PHP</td>
+            </tr>
+            <tr>
+              <td>MariaDB</td>
+              <td><code>10.11.14</code> • <code>127.0.0.1:3306</code></td>
+              <td>Database relasional lokal (kompatibel MySQL)</td>
+            </tr>
+            <tr>
+              <td>Node.js &amp; npm</td>
+              <td><code>v20.20.2</code> • <code>npm 10.8.2</code></td>
+              <td>Runtime JavaScript &amp; dev server <code>:5173</code></td>
+            </tr>
+            <tr>
+              <td>PHP &amp; Python</td>
+              <td><code>PHP 8.3.6</code> • <code>Python 3.12.3</code></td>
+              <td>Backend web lokal &amp; skrip utilitas sistem</td>
+            </tr>
+            <tr>
+              <td>Terminal</td>
+              <td><code>Zsh 5.9</code> • <code>Konsole</code> • <code>tmux 3.4</code></td>
+              <td>3 tab kerja default dengan status bar F1–F5</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Kendali cepat layanan web</h3>
+        <p>
+          Anda juga dapat menghentikan atau menyalakan ulang Apache2 dan MariaDB dari tombol status
+          <code>Apache &amp; MariaDB</code> di Panel Kontrol (pojok kanan atas) atau langsung melalui terminal:
+        </p>
+        <div class="code-block">
+          <div class="code-bar">
+            <span>zsh — verifikasi layanan</span>
+            <button class="copy-btn" type="button" data-copy="systemctl is-active apache2 mariadb && curl -sI http://127.0.0.1 | head -n 3">Salin</button>
+          </div>
+          <pre><code><span class="tok-prompt">→</span> systemctl is-active apache2 mariadb &amp;&amp; curl -sI http://127.0.0.1 | head -n 3</code></pre>
+        </div>
+      </section>
+
+      <section id="task-3" class="doc-section">
+        <div class="section-head">
+          <span class="section-idx">03</span>
+          <h2>Lihat panduan tim</h2>
+        </div>
+        <p>
+          Class DOS dirancang oleh <strong>TRPL 1D — Kelompok 4 (Tim ClassDOS)</strong> sebagai lingkungan
+          pengembangan web berbasis Ubuntu 24.04 + KDE Plasma yang ringkas, konsisten, dan siap dipakai di kelas
+          maupun praktikum luring.
+        </p>
+
+        <h3>Anggota Tim ClassDOS</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>No</th>
+              <th>Nama Anggota</th>
+              <th>Kelompok</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>01</td><td>Mauladana Habibie</td><td>TRPL 1D — Kelompok 4</td></tr>
+            <tr><td>02</td><td>Ahmad Dwi Alfin Husydan</td><td>TRPL 1D — Kelompok 4</td></tr>
+            <tr><td>03</td><td>Delima Ullaya Wardani</td><td>TRPL 1D — Kelompok 4</td></tr>
+            <tr><td>04</td><td>Nazila Dwi Aulia Wulansari</td><td>TRPL 1D — Kelompok 4</td></tr>
+            <tr><td>05</td><td>Tiva Oya Anggraini</td><td>TRPL 1D — Kelompok 4</td></tr>
+          </tbody>
+        </table>
+
+        <h3>Standar kerja di ruang praktikum</h3>
+        <ul>
+          <li>Simpan seluruh kode sumber di bawah <code>~/workspace/</code> agar mudah dilacak dengan Git.</li>
+          <li>Lakukan commit berkala sebelum mengubah konfigurasi server atau dependensi proyek.</li>
+          <li>Gunakan <code>fastfetch</code> atau <code>classdos status</code> saat dokumentasi bukti sistem.</li>
+        </ul>
+      </section>
+
+      <section id="shortcuts" class="doc-section">
+        <div class="section-head">
+          <span class="section-idx">04</span>
+          <h2>Pintasan terminal &amp; Konsole</h2>
+        </div>
+        <p>
+          Konsole terbuka dengan tiga tab kerja (<code>~/workspace/classdos-web</code>, <code>npm run dev</code>,
+          dan <code>docker-compose</code>) serta bilah status bawah aktif dengan pintasan tombol fungsi:
+        </p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Tombol</th>
+              <th>Fungsi</th>
+              <th>Perilaku</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>F1</code></td><td>Help</td><td>Membuka ringkasan pintasan dan perintah cepat</td></tr>
+            <tr><td><code>F2</code></td><td>Shell</td><td>Kembali ke shell Zsh aktif di <code>~/workspace/classdos-web</code></td></tr>
+            <tr><td><code>F3</code></td><td>Server</td><td>Memantau Apache2, MariaDB, dan dev server <code>:5173</code></td></tr>
+            <tr><td><code>F4</code></td><td>Log</td><td>Membaca log terbaru layanan Apache2 dan MariaDB</td></tr>
+            <tr><td><code>F5</code></td><td>Exit</td><td>Menutup sesi tab terminal aktif secara bersih</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="troubleshooting" class="doc-section">
+        <div class="section-head">
+          <span class="section-idx">05</span>
+          <h2>Pemecahan masalah umum</h2>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">Apache2 atau MariaDB berstatus tidak aktif</div>
+          Nyalakan kembali layanan melalui Panel Kontrol di bilah atas atau jalankan
+          <code>sudo systemctl start apache2 mariadb</code>, lalu pastikan keduanya aktif dengan
+          <code>classdos status</code>.
+        </div>
+
+        <div class="callout">
+          <div class="callout-title">Port 5173 sudah terpakai</div>
+          Vite otomatis mencari port berikutnya (<code>5174</code>, dst.),
+          atau hentikan proses dev lama dengan menekan <code>Ctrl+C</code> pada tab <code>npm run dev</code>.
+        </div>
+      </section>
+
+      <footer class="page-footer">
+        <span>Class DOS 1.0.0 (Ijen) • Berbasis Ubuntu 24.04 • TRPL 1D — Kelompok 4</span>
+        <a href="welcome.html">← Kembali ke Ringkasan</a>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    // Copy button with file:// safe fallback
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const text = btn.getAttribute("data-copy") || "";
+        const markCopied = () => {
+          const orig = btn.textContent;
+          btn.textContent = "Disalin";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = orig;
+            btn.classList.remove("copied");
+          }, 1400);
+        };
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(markCopied).catch(() => fallbackCopy(text, markCopied));
+        } else {
+          fallbackCopy(text, markCopied);
+        }
+      });
+    });
+
+    function fallbackCopy(text, done) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (_) {}
+      document.body.removeChild(ta);
+      done();
+    }
+
+    // Highlight active section in sidebar TOC
+    const tocLinks = Array.from(document.querySelectorAll("#toc-list a"));
+    const sections = tocLinks
+      .map((a) => document.querySelector(a.getAttribute("href")))
+      .filter(Boolean);
+
+    function setActive(id) {
+      tocLinks.forEach((a) => {
+        a.classList.toggle("active", a.getAttribute("href") === "#" + id);
+      });
+    }
+
+    if (window.location.hash) {
+      setActive(window.location.hash.slice(1));
+    } else if (sections[0]) {
+      setActive(sections[0].id);
+    }
+
+    window.addEventListener("hashchange", () => {
+      if (window.location.hash) setActive(window.location.hash.slice(1));
+    });
+
+    if ("IntersectionObserver" in window && sections.length) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          const visible = entries.filter((e) => e.isIntersecting);
+          if (visible.length) setActive(visible[0].target.id);
+        },
+        { rootMargin: "-15% 0px -65% 0px", threshold: 0 }
+      );
+      sections.forEach((s) => io.observe(s));
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+%sudo ALL=(root) NOPASSWD: /usr/bin/systemctl start apache2 mariadb, /usr/bin/systemctl stop apache2 mariadb, /usr/bin/systemctl start bluetooth, /usr/bin/systemctl stop bluetooth
+classdos ALL=(root) NOPASSWD: /usr/bin/systemctl start apache2 mariadb, /usr/bin/systemctl stop apache2 mariadb, /usr/bin/systemctl start bluetooth, /usr/bin/systemctl stop bluetooth

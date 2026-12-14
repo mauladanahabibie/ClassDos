@@ -1,0 +1,11 @@
+# Lokasi Distribusi ISO — Class DOS 1.0.0 (Ijen)
+# Status: Rilis Final (E2E Terverifikasi)
+
+Nama File  : class-dos-1.0.0-ijen-amd64.iso
+Arsitektur : amd64 (x86_64, Hybrid BIOS + UEFI)
+URL Utama  : https://sourceforge.net/projects/classdos/files/1.0.0-ijen/class-dos-1.0.0-ijen-amd64.iso/download
+Mirror     : https://drive.google.com/drive/folders/1iJklM-Z4rnbdzdcD--Di2ZhpUJHrrK2B?usp=sharing
+Website    : https://classdos.cv/download
+Ukuran     : 4338690048 bytes (4.1 GB)
+SHA-256    : dbbc4aa7842ce2c0535b1c20da84d4dda785bd48b2dc71448c204fa47c86e467
+Tanggal    : 14 Desember 2026

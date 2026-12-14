@@ -1,0 +1,9 @@
+#!/bin/bash
+grep -q "boot=casper" /proc/cmdline || exit 0
+rm -f /etc/xdg/autostart/trust-installer.desktop /usr/share/applications/install-system.desktop /etc/skel/Desktop/install-system.desktop
+for f in /home/*/Desktop/*.desktop; do
+    [ -f "$f" ] || continue
+    if grep -qiE "^Name=(Install System|Install Ubuntu|Install Kubuntu)" "$f" 2>/dev/null; then
+        rm -f "$f"
+    fi
+done

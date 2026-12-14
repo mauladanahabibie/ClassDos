@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""
+Pre-populate /dev/fb0 with the exact Class DOS Plymouth studio-light background
+(#E9EEEF / RGB 233, 238, 239) immediately before plymouth-quit closes its DRM fd.
+
+Using the uniform studio-light color (instead of compositing the logo into fb0)
+eliminates both the black-screen fallback and the upstream VirGL/glamor
+drmmode_copy_fb() Y-axis inversion artifact that flips asymmetric graphics
+upside-down for ~130ms during Xorg startup. Pure stdlib, ~15ms execution.
+"""
+import os
+import sys
+
+FB_DEV = "/dev/fb0"
+SYS_FB = "/sys/class/graphics/fb0"
+# BGRX little-endian for XRGB8888: B=239, G=238, R=233, X=255 (#E9EEEF)
+PIXEL_BGRX = bytes((239, 238, 233, 255))
+
+
+def read_sys(name):
+    with open(os.path.join(SYS_FB, name), "r") as f:
+        return f.read().strip()
+
+
+def main():
+    if not (os.path.exists(FB_DEV) and os.path.isdir(SYS_FB)):
+        return 0
+    try:
+        bpp = int(read_sys("bits_per_pixel"))
+        if bpp != 32:
+            return 0
+        w_str, h_str = read_sys("virtual_size").split(",")
+        w, h = int(w_str), int(h_str)
+        stride = int(read_sys("stride"))
+        if w <= 0 or h <= 0 or stride < w * 4:
+            return 0
+
+        row = PIXEL_BGRX * w + b"\x00" * (stride - w * 4)
+        buf = row * h
+        with open(FB_DEV, "r+b", buffering=0) as fb:
+            fb.write(buf)
+    except Exception:
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

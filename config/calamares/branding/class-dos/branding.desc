@@ -1,0 +1,34 @@
+---
+componentName: class-dos
+welcomeStyleCalamares: false
+welcomeExpandingLogo: false
+windowExpanding: normal
+windowSize: 960px,620px
+windowPlacement: center
+
+strings:
+    productName:         Class DOS
+    shortProductName:    Class DOS
+    version:             1.0.0 (Ijen)
+    shortVersion:        1.0.0
+    versionedName:       Class DOS 1.0.0 (Ijen)
+    shortVersionedName:  Class DOS 1.0.0
+    bootloaderEntryName: Class DOS (KDE Edition)
+    productUrl:          https://classdos.cv
+    supportUrl:          https://classdos.cv
+    knownIssuesUrl:      https://classdos.cv
+    releaseNotesUrl:     https://classdos.cv
+
+images:
+    productLogo:         "dos-white.png"
+    productIcon:         "dos-white.png"
+    productWelcome:      "wallpaper.png"
+
+slideshow:               "show.qml"
+slideshowAPI:            2
+
+style:
+    SidebarBackground:        "#121728"
+    SidebarText:              "#C4C9DF"
+    SidebarTextCurrent:       "#F5F3F8"
+    SidebarBackgroundCurrent: "#5F67BB"

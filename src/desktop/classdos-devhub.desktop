@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Class DOS DevHub
+GenericName=Local Development Stack Manager
+Comment=Install 1-klik & konfigurasi cepat Node.js, PHP, Composer, Apache2, Nginx, MariaDB, PostgreSQL, Redis, Docker
+Exec=/usr/local/bin/classdos-devhub
+Icon=/usr/share/class-dos/icons/devhub.svg
+Terminal=false
+Categories=Development;System;
+Keywords=flyenv;laragon;xampp;docker;mariadb;apache;nginx;php;composer;node;
+StartupNotify=true

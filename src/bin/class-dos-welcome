@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+import os
+import shutil
+import subprocess
+import sys
+
+from PyQt5.QtCore import Qt, QThread, QUrl, pyqtSignal
+from PyQt5.QtGui import QFont, QIcon, QPixmap
+from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+from PyQt5.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+SIDEBAR = "#121728"
+BG = "#181d32"
+CARD = "#1e243d"
+HOVER = "#232a47"
+LINE = "#2d3452"
+INK = "#F5F3F8"
+MUTED = "#C4C9DF"
+MUTED2 = "#858CA8"
+ACCENT = "#5F67BB"
+ACCENT_HOVER = "#6E76CC"
+ROSE = "#C85B7B"
+GREEN = "#3FB97C"
+AMBER = "#E3B341"
+
+HOME = os.path.expanduser("~")
+FLAG = os.path.join(HOME, ".config", "class-dos", "welcome-disabled")
+GUIDE = os.path.join(HOME, "Class-DOS-Welcome", "guide.html")
+LOGO = "/usr/share/class-dos/dos-white-tight.png"
+LOGO_FALLBACK = "/usr/share/pixmaps/class-dos.png"
+SOCK_NAME = f"class-dos-welcome-{os.getuid()}"
+
+SVGS = {
+    "chevron_right": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272.2\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<polyline points=\x279 18 15 12 9 6\x27/></svg>"
+    ),
+    "arrow_left": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272.2\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<line x1=\x2719\x27 y1=\x2712\x27 x2=\x275\x27 y2=\x2712\x27/><polyline points=\x2712 19 5 12 12 5\x27/></svg>"
+    ),
+    "check": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272.4\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<circle cx=\x2712\x27 cy=\x2712\x27 r=\x2710\x27/><polyline points=\x279 12 11.2 14.2 15.5 9.8\x27/></svg>"
+    ),
+    "dot": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27>"
+        "<circle cx=\x2712\x27 cy=\x2712\x27 r=\x276\x27 fill=\x27{c}\x27/></svg>"
+    ),
+    "refresh": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<polyline points=\x2723 4 23 10 17 10\x27/><path d=\x27M20.49 15a9 9 0 1 1-2.12-9.36L23 10\x27/></svg>"
+    ),
+    "code": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<polyline points=\x2716 18 22 12 16 6\x27/><polyline points=\x278 6 2 12 8 18\x27/></svg>"
+    ),
+    "terminal": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<polyline points=\x274 17 10 11 4 5\x27/><line x1=\x2712\x27 y1=\x2719\x27 x2=\x2720\x27 y2=\x2719\x27/></svg>"
+    ),
+    "folder": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<path d=\x27M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z\x27/></svg>"
+    ),
+    "layers": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<polygon points=\x2712 2 2 7 12 12 22 7 12 2\x27/><polyline points=\x272 17 12 22 22 17\x27/>"
+        "<polyline points=\x272 12 12 17 22 12\x27/></svg>"
+    ),
+    "external": (
+        "<svg xmlns=\x27http://www.w3.org/2000/svg\x27 width=\x27{s}\x27 height=\x27{s}\x27 viewBox=\x270 0 24 24\x27 "
+        "fill=\x27none\x27 stroke=\x27{c}\x27 stroke-width=\x272\x27 stroke-linecap=\x27round\x27 stroke-linejoin=\x27round\x27>"
+        "<path d=\x27M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\x27/>"
+        "<polyline points=\x2715 3 21 3 21 9\x27/><line x1=\x2710\x27 y1=\x2714\x27 x2=\x2721\x27 y2=\x273\x27/></svg>"
+    ),
+}
+
+
+def svg_pixmap(name, size=16, color=INK):
+    pm = QPixmap()
+    pm.loadFromData(SVGS[name].format(s=size, c=color).encode("utf-8"), "SVG")
+    return pm
+
+
+def svg_icon(name, size=15, color=INK):
+    return QIcon(svg_pixmap(name, size, color))
+
+
+def detect_workspace():
+    for p in (
+        os.path.join(HOME, "workspace", "classdos-web"),
+        os.path.join(HOME, "workspace"),
+        os.path.join(HOME, "Workspace"),
+    ):
+        if os.path.isdir(p):
+            return p
+    return HOME
+
+
+def launch_detached(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:
+        pass
+
+
+def open_guide_browser(anchor=""):
+    path = GUIDE if os.path.exists(GUIDE) else "/usr/share/class-dos/guide.html"
+    url = QUrl.fromLocalFile(path)
+    if anchor:
+        url.setFragment(anchor.lstrip("#"))
+    browser = shutil.which("firefox") or shutil.which("xdg-open")
+    if browser:
+        launch_detached([browser, url.toString()])
+
+
+def activate_window(w):
+    w.setWindowState((w.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
+    w.showNormal()
+    w.raise_()
+    w.activateWindow()
+    try:
+        wid = hex(int(w.winId()))
+        if shutil.which("wmctrl"):
+            subprocess.Popen(["wmctrl", "-i", "-a", wid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif shutil.which("xdotool"):
+            subprocess.Popen(["xdotool", "windowactivate", str(int(w.winId()))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def notify_existing(sock_name):
+    sock = QLocalSocket()
+    sock.connectToServer(sock_name)
+    if sock.waitForConnected(300):
+        sock.write(b"raise\n")
+        sock.flush()
+        sock.waitForBytesWritten(300)
+        sock.disconnectFromServer()
+        return True
+    return False
+
+
+class ToolProbeWorker(QThread):
+    done = pyqtSignal(list)
+
+    def _run(self, cmd):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+            return r.returncode, (r.stdout or r.stderr).strip()
+        except Exception:
+            return 1, ""
+
+    def run(self):
+        items = []
+        # Services
+        for label, unit in (("Apache2", "apache2"), ("MariaDB", "mariadb")):
+            rc, out = self._run(["systemctl", "is-active", unit])
+            active = rc == 0 and out == "active"
+            items.append((label, "Berjalan" if active else "Siap (Nonaktif)", active, True))
+
+        # Runtimes & Tools
+        rc, out = self._run(["php", "-r", "echo PHP_VERSION;"])
+        items.append(("PHP", f"v{out}" if rc == 0 and out else "Belum terpasang", rc == 0 and bool(out), False))
+
+        rc, out = self._run(["node", "-v"])
+        items.append(("Node.js", out if rc == 0 and out else "Belum terpasang", rc == 0 and bool(out), False))
+
+        rc, out = self._run(["python3", "--version"])
+        ver = out.replace("Python ", "v") if rc == 0 and out else "Belum terpasang"
+        items.append(("Python 3", ver, rc == 0 and bool(out), False))
+
+        code_bin = shutil.which("code")
+        items.append(("VS Code", "Terpasang (Siap)" if code_bin else "Belum terpasang", bool(code_bin), False))
+
+        self.done.emit(items)
+
+
+class ActionRow(QFrame):
+    def __init__(self, num, label, sub, on_click):
+        super().__init__()
+        self._on_click = on_click
+        self.setStyleSheet(
+            f"QFrame {{ background: transparent; border: none; border-bottom: 1px solid {LINE}; border-radius: 6px; }}"
+            f"QFrame:hover {{ background: {HOVER}; }}"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 13, 12, 13)
+        lay.setSpacing(14)
+
+        n = QLabel(num)
+        n.setStyleSheet(f"color: {ROSE}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 13px; font-weight: 700; border: none; background: transparent;")
+        n.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        lay.addWidget(n, 0, Qt.AlignTop)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(3)
+        t = QLabel(label)
+        t.setStyleSheet(f"color: {INK}; font-size: 14px; font-weight: 600; border: none; background: transparent;")
+        t.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        col.addWidget(t)
+        s = QLabel(sub)
+        s.setStyleSheet(f"color: {MUTED2}; font-size: 12px; border: none; background: transparent;")
+        s.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        col.addWidget(s)
+        lay.addLayout(col, 1)
+
+        arrow = QLabel()
+        arrow.setPixmap(svg_pixmap("chevron_right", 16, ACCENT))
+        arrow.setStyleSheet("border: none; background: transparent;")
+        arrow.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        lay.addWidget(arrow, 0, Qt.AlignVCenter)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._on_click()
+        super().mousePressEvent(ev)
+
+
+def make_btn(text, icon_name=None, primary=False):
+    b = QPushButton(text)
+    if icon_name:
+        b.setIcon(svg_icon(icon_name, 14, "#ffffff" if primary else MUTED))
+    if primary:
+        b.setStyleSheet(
+            f"QPushButton {{ background: {ACCENT}; color: #ffffff; border: none; border-radius: 7px; "
+            f"padding: 8px 16px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {ACCENT_HOVER}; }}"
+        )
+    else:
+        b.setStyleSheet(
+            f"QPushButton {{ background: {CARD}; color: {INK}; border: 1px solid {LINE}; border-radius: 7px; "
+            f"padding: 8px 14px; font-size: 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background: {HOVER}; border-color: {ACCENT}; }}"
+        )
+    return b
+
+
+def make_back_bar(kicker, title, on_back, extra_btn=None):
+    wrap = QVBoxLayout()
+    wrap.setContentsMargins(0, 0, 0, 0)
+    wrap.setSpacing(10)
+
+    top = QHBoxLayout()
+    top.setContentsMargins(0, 0, 0, 0)
+    back = QPushButton(" Kembali")
+    back.setIcon(svg_icon("arrow_left", 14, MUTED))
+    back.setStyleSheet(
+        f"QPushButton {{ background: transparent; color: {MUTED}; border: 1px solid {LINE}; border-radius: 6px; "
+        f"padding: 5px 12px; font-size: 12px; font-weight: 600; }}"
+        f"QPushButton:hover {{ background: {HOVER}; color: {INK}; border-color: {ACCENT}; }}"
+    )
+    back.clicked.connect(on_back)
+    top.addWidget(back, 0, Qt.AlignLeft)
+    top.addStretch(1)
+    if extra_btn is not None:
+        top.addWidget(extra_btn)
+    wrap.addLayout(top)
+
+    k = QLabel(kicker)
+    k.setStyleSheet(f"color: {ROSE}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 11px; font-weight: 700;")
+    wrap.addWidget(k)
+
+    h = QLabel(title)
+    h.setStyleSheet(f"color: {INK}; font-size: 21px; font-weight: 700;")
+    wrap.addWidget(h)
+    return wrap
+
+
+class Welcome(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Selamat Datang — Class DOS")
+        self.setFixedSize(820, 520)
+        self.setStyleSheet(f"QWidget {{ background: {BG}; color: {INK}; font-family: \"IBM Plex Sans\", \"Noto Sans\", sans-serif; }}")
+        if os.path.exists(LOGO):
+            self.setWindowIcon(QIcon(LOGO))
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Left Brand Sidebar
+        side = QFrame()
+        side.setFixedWidth(220)
+        side.setStyleSheet(f"QFrame {{ background: {SIDEBAR}; border-right: 1px solid {LINE}; }}")
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(26, 34, 24, 26)
+        sl.setSpacing(6)
+
+        logo_path = LOGO if os.path.exists(LOGO) else LOGO_FALLBACK
+        if os.path.exists(logo_path):
+            lb = QLabel()
+            lb.setPixmap(QPixmap(logo_path).scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            lb.setStyleSheet("border: none; background: transparent;")
+            sl.addWidget(lb)
+            sl.addSpacing(14)
+
+        t = QLabel("Class DOS")
+        t.setStyleSheet(f"color: {INK}; font-size: 22px; font-weight: 700; border: none; background: transparent;")
+        sl.addWidget(t)
+        v = QLabel("v1.0.0 (Ijen)")
+        v.setStyleSheet(f"color: {MUTED2}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 12px; border: none; background: transparent;")
+        sl.addWidget(v)
+        sl.addSpacing(4)
+        e = QLabel("KDE Edition")
+        e.setStyleSheet(f"color: {ROSE}; font-size: 12px; font-weight: 600; border: none; background: transparent;")
+        sl.addWidget(e)
+        sl.addStretch(1)
+
+        foot = QLabel("TRPL 1D — Kelompok 4\nTim ClassDOS\nBerbasis Ubuntu 24.04")
+        foot.setStyleSheet(f"color: {MUTED2}; font-size: 11px; border: none; background: transparent;")
+        sl.addWidget(foot)
+        root.addWidget(side)
+
+        # Right Area: QStackedWidget + Bottom Bar
+        right = QFrame()
+        right.setStyleSheet(f"QFrame {{ background: {BG}; border: none; }}")
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(36, 30, 36, 24)
+        rl.setSpacing(0)
+
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_home_page())
+        self.stack.addWidget(self._build_workspace_page())
+        self.stack.addWidget(self._build_tools_page())
+        self.stack.addWidget(self._build_team_page())
+        rl.addWidget(self.stack, 1)
+
+        rl.addSpacing(14)
+        bsep = QFrame()
+        bsep.setFixedHeight(1)
+        bsep.setStyleSheet(f"background: {LINE};")
+        rl.addWidget(bsep)
+        rl.addSpacing(14)
+
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(0, 0, 0, 0)
+        self.noshow = QCheckBox("Jangan tampilkan lagi saat login")
+        self.noshow.setStyleSheet(
+            f"QCheckBox {{ color: {MUTED2}; font-size: 12px; spacing: 8px; }}"
+            f"QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid #4a547a; border-radius: 4px; background: {SIDEBAR}; }}"
+            f"QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}"
+        )
+        bottom.addWidget(self.noshow)
+        bottom.addStretch(1)
+
+        close = make_btn("Tutup", primary=True)
+        close.setMinimumWidth(92)
+        close.clicked.connect(self.close)
+        bottom.addWidget(close)
+        rl.addLayout(bottom)
+
+        root.addWidget(right, 1)
+        self._probe = None
+
+    def _build_home_page(self):
+        page = QWidget()
+        ml = QVBoxLayout(page)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(0)
+
+        title = QLabel("Selamat datang di Class DOS")
+        title.setStyleSheet(f"color: {INK}; font-size: 25px; font-weight: 700;")
+        title.setWordWrap(True)
+        ml.addWidget(title)
+        ml.addSpacing(6)
+
+        mission = QLabel("Lingkungan web development ringkas dan hemat resource")
+        mission.setStyleSheet(f"color: {MUTED}; font-size: 14px;")
+        mission.setWordWrap(True)
+        ml.addWidget(mission)
+        ml.addSpacing(18)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet(f"background: {LINE};")
+        ml.addWidget(sep)
+
+        ml.addWidget(ActionRow(
+            "01",
+            "Siapkan workspace web",
+            "Buka starter ~/workspace/classdos-web di VS Code & Terminal",
+            lambda: self.stack.setCurrentIndex(1),
+        ))
+        ml.addWidget(ActionRow(
+            "02",
+            "Cek kesiapan server & tools",
+            "Status live Apache2, MariaDB, PHP, Node.js, Python & VS Code",
+            self._open_tools_page,
+        ))
+        ml.addWidget(ActionRow(
+            "03",
+            "Lihat panduan tim",
+            "Anggota TRPL 1D — Kelompok 4 & alur praktikum Class DOS",
+            lambda: self.stack.setCurrentIndex(3),
+        ))
+
+        ml.addSpacing(18)
+        team = QLabel("Anggota: Mauladana Habibie, Ahmad Dwi Alfin Husydan, Delima Ullaya Wardani, Nazila Dwi Aulia Wulansari, Tiva Oya Anggraini")
+        team.setStyleSheet(f"color: {MUTED2}; font-size: 11px;")
+        team.setWordWrap(True)
+        ml.addWidget(team)
+        ml.addStretch(1)
+        return page
+
+    def _build_workspace_page(self):
+        page = QWidget()
+        ml = QVBoxLayout(page)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(12)
+
+        ml.addLayout(make_back_bar("01 · WORKSPACE WEB", "Siapkan workspace web", lambda: self.stack.setCurrentIndex(0)))
+
+        ws = detect_workspace()
+        ws_disp = ws.replace(HOME, "~", 1) if ws.startswith(HOME) else ws
+
+        desc = QLabel(
+            f"Direktori proyek utama disiapkan di <b>{ws_disp}</b>. Anda dapat langsung membuka folder proyek di "
+            "Visual Studio Code atau menjalankan server pengembangan lewat Konsole."
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {MUTED}; font-size: 13px; line-height: 1.4;")
+        ml.addWidget(desc)
+
+        code_card = QFrame()
+        code_card.setStyleSheet(f"QFrame {{ background: {SIDEBAR}; border: 1px solid {LINE}; border-radius: 8px; }}")
+        cl = QVBoxLayout(code_card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setSpacing(6)
+        ch = QLabel("PERINTAH CEPAT DI TERMINAL")
+        ch.setStyleSheet(f"color: {MUTED2}; font-size: 10px; font-weight: 700; border: none; background: transparent;")
+        cl.addWidget(ch)
+        cmd_lbl = QLabel(f"cd {ws_disp}\nnpm run dev")
+        cmd_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        cmd_lbl.setStyleSheet(f"color: {INK}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 13px; border: none; background: transparent;")
+        cl.addWidget(cmd_lbl)
+        ml.addWidget(code_card)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+        b_code = make_btn(" Buka di VS Code", "code", primary=True)
+        b_code.clicked.connect(lambda: launch_detached(["code", ws]))
+        b_term = make_btn(" Buka Terminal", "terminal")
+        b_term.clicked.connect(lambda: launch_detached(["/usr/local/bin/classdos-konsole", "--workdir", ws]))
+        b_dir = make_btn(" Buka Folder", "folder")
+        b_dir.clicked.connect(lambda: launch_detached(["dolphin", ws]))
+        actions.addWidget(b_code)
+        actions.addWidget(b_term)
+        actions.addWidget(b_dir)
+        actions.addStretch(1)
+        ml.addLayout(actions)
+        ml.addStretch(1)
+        return page
+
+    def _build_tools_page(self):
+        page = QWidget()
+        ml = QVBoxLayout(page)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(12)
+
+        btn_ref = make_btn(" Segarkan", "refresh")
+        btn_ref.clicked.connect(self._run_tool_probe)
+        ml.addLayout(make_back_bar("02 · STACK & LAYANAN", "Kesiapan server & tools", lambda: self.stack.setCurrentIndex(0), extra_btn=btn_ref))
+
+        self.tools_grid = QGridLayout()
+        self.tools_grid.setSpacing(8)
+        self.tool_cards = {}
+        placeholders = ["Apache2", "MariaDB", "PHP", "Node.js", "Python 3", "VS Code"]
+        for idx, name in enumerate(placeholders):
+            card = QFrame()
+            card.setStyleSheet(f"QFrame {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 8px; }}")
+            hl = QHBoxLayout(card)
+            hl.setContentsMargins(12, 10, 12, 10)
+            hl.setSpacing(10)
+            ic = QLabel()
+            ic.setPixmap(svg_pixmap("dot", 12, MUTED2))
+            ic.setStyleSheet("border: none; background: transparent;")
+            hl.addWidget(ic)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            t = QLabel(name)
+            t.setStyleSheet(f"color: {INK}; font-size: 13px; font-weight: 600; border: none; background: transparent;")
+            st = QLabel("Memeriksa...")
+            st.setStyleSheet(f"color: {MUTED2}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 11px; border: none; background: transparent;")
+            col.addWidget(t)
+            col.addWidget(st)
+            hl.addLayout(col, 1)
+            self.tools_grid.addWidget(card, idx // 2, idx % 2)
+            self.tool_cards[name] = (ic, st)
+        ml.addLayout(self.tools_grid)
+
+        act = QHBoxLayout()
+        b_hub = make_btn(" Buka Class DOS DevHub", "layers", primary=True)
+        b_hub.clicked.connect(lambda: launch_detached(["/usr/local/bin/classdos-devhub"]))
+        act.addWidget(b_hub)
+        act.addStretch(1)
+        ml.addLayout(act)
+        ml.addStretch(1)
+        return page
+
+    def _open_tools_page(self):
+        self.stack.setCurrentIndex(2)
+        self._run_tool_probe()
+
+    def _run_tool_probe(self):
+        if self._probe is not None and self._probe.isRunning():
+            return
+        for ic, st in self.tool_cards.values():
+            ic.setPixmap(svg_pixmap("dot", 12, MUTED2))
+            st.setText("Memeriksa...")
+            st.setStyleSheet(f"color: {MUTED2}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 11px; border: none; background: transparent;")
+        self._probe = ToolProbeWorker(self)
+        self._probe.done.connect(self._on_tool_probe_done)
+        self._probe.start()
+
+    def _on_tool_probe_done(self, items):
+        for name, text, ok, is_service in items:
+            if name not in self.tool_cards:
+                continue
+            ic, st = self.tool_cards[name]
+            color = GREEN if ok else (AMBER if is_service else MUTED2)
+            ic.setPixmap(svg_pixmap("check" if ok else "dot", 14 if ok else 12, color))
+            st.setText(text)
+            st.setStyleSheet(f"color: {color}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 11px; border: none; background: transparent;")
+
+    def _build_team_page(self):
+        page = QWidget()
+        ml = QVBoxLayout(page)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(12)
+
+        ml.addLayout(make_back_bar("03 · TIM & STANDAR PRAKTIKUM", "TRPL 1D — Kelompok 4", lambda: self.stack.setCurrentIndex(0)))
+
+        card = QFrame()
+        card.setStyleSheet(f"QFrame {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 8px; }}")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 14, 16, 14)
+        cl.setSpacing(8)
+        m_title = QLabel("ANGGOTA TIM CLASSDOS")
+        m_title.setStyleSheet(f"color: {ROSE}; font-family: \"IBM Plex Mono\", Hack, monospace; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+        cl.addWidget(m_title)
+        members = QLabel(
+            "Mauladana Habibie  ·  Ahmad Dwi Alfin Husydan  ·  Delima Ullaya Wardani\n"
+            "Nazila Dwi Aulia Wulansari  ·  Tiva Oya Anggraini"
+        )
+        members.setWordWrap(True)
+        members.setStyleSheet(f"color: {INK}; font-size: 13px; border: none; background: transparent;")
+        cl.addWidget(members)
+        ml.addWidget(card)
+
+        tips = QFrame()
+        tips.setStyleSheet(f"QFrame {{ background: {SIDEBAR}; border: 1px solid {LINE}; border-radius: 8px; }}")
+        tl = QVBoxLayout(tips)
+        tl.setContentsMargins(16, 12, 16, 12)
+        tl.setSpacing(5)
+        th = QLabel("ALUR PRAKTIKUM CEPAT")
+        th.setStyleSheet(f"color: {MUTED2}; font-size: 10px; font-weight: 700; border: none; background: transparent;")
+        tl.addWidget(th)
+        tb = QLabel(
+            "1. Kelola Apache2, MariaDB, dan multi-versi PHP/Node/Python/Java/Go lewat Class DOS DevHub.\n"
+            "2. Buka proyek di Visual Studio Code (sudah terpin di Dock).\n"
+            "3. Preview hasil kerja di Firefox (localhost) atau uji lewat Konsole."
+        )
+        tb.setWordWrap(True)
+        tb.setStyleSheet(f"color: {MUTED}; font-size: 12px; border: none; background: transparent;")
+        tl.addWidget(tb)
+        ml.addWidget(tips)
+
+        act = QHBoxLayout()
+        b_html = make_btn(" Buka Panduan Lengkap (Firefox)", "external")
+        b_html.clicked.connect(lambda: open_guide_browser("#task-3"))
+        act.addWidget(b_html)
+        act.addStretch(1)
+        ml.addLayout(act)
+        ml.addStretch(1)
+        return page
+
+    def closeEvent(self, ev):
+        if self.noshow.isChecked():
+            os.makedirs(os.path.dirname(FLAG), exist_ok=True)
+            with open(FLAG, "w", encoding="utf-8") as f:
+                f.write("1")
+        ev.accept()
+
+
+def main():
+    force = "--show" in sys.argv
+    if not force and os.path.exists(FLAG):
+        return 0
+    app = QApplication(sys.argv)
+    f = QFont("IBM Plex Sans", 10)
+    f.setStyleStrategy(QFont.PreferAntialias)
+    app.setFont(f)
+
+    if notify_existing(SOCK_NAME):
+        return 0
+
+    server = QLocalServer()
+    QLocalServer.removeServer(SOCK_NAME)
+    if not server.listen(SOCK_NAME):
+        if notify_existing(SOCK_NAME):
+            return 0
+
+    w = Welcome()
+
+    def on_new_conn():
+        while server.hasPendingConnections():
+            conn = server.nextPendingConnection()
+            conn.waitForReadyRead(100)
+            conn.readAll()
+            conn.close()
+            conn.deleteLater()
+        activate_window(w)
+
+    server.newConnection.connect(on_new_conn)
+    app.aboutToQuit.connect(lambda: (server.close(), QLocalServer.removeServer(SOCK_NAME)))
+    w.show()
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

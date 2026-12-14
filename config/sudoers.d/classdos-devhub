@@ -1,0 +1,2 @@
+%sudo ALL=(root) NOPASSWD: /usr/local/libexec/classdos-devhub-helper *
+classdos ALL=(root) NOPASSWD: /usr/local/libexec/classdos-devhub-helper *

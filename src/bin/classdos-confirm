@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Class DOS native confirmation modal — frosted glass, single-instance,
+click-outside/Esc/Cancel = exit 1, Enter/Confirm = exit 0."""
+import argparse
+import os
+import subprocess
+import sys
+import time
+from PyQt5.QtCore import Qt, QEvent, QPointF, QRectF
+from PyQt5.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QFont
+from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+from PyQt5.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class WarningBadge(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(44, 44)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setBrush(QColor("#331e31"))
+        p.setPen(QPen(QColor("#6b354b"), 1.2))
+        p.drawEllipse(QRectF(1.0, 1.0, 42.0, 42.0))
+
+        pen = QPen(QColor("#C85B7B"), 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        tri = QPainterPath()
+        tri.moveTo(22.0, 12.5)
+        tri.lineTo(31.8, 29.5)
+        tri.lineTo(12.2, 29.5)
+        tri.closeSubpath()
+        p.drawPath(tri)
+
+        p.drawLine(QPointF(22.0, 18.6), QPointF(22.0, 23.6))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#C85B7B"))
+        p.drawEllipse(QPointF(22.0, 26.6), 1.15, 1.15)
+
+
+class HeaderBar(QWidget):
+    def __init__(self, window_title, parent_dialog):
+        super().__init__(parent_dialog)
+        self.parent_dialog = parent_dialog
+        self._drag_pos = None
+        self.setFixedHeight(42)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 0, 12, 0)
+        lay.setSpacing(10)
+
+        logo = QLabel(self)
+        logo_path = "/usr/share/class-dos/dos-white-tight.png"
+        if os.path.exists(logo_path):
+            pix = QPixmap(logo_path).scaled(16, 20, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            logo.setPixmap(pix)
+        lay.addWidget(logo)
+
+        lbl = QLabel(window_title, self)
+        lbl.setStyleSheet("color: #E8EAF6; font-size: 13px; font-weight: 500; background: transparent;")
+        lay.addWidget(lbl)
+        lay.addStretch(1)
+
+        close_btn = QPushButton("×", self)
+        close_btn.setFixedSize(26, 26)
+        close_btn.setStyleSheet(
+            "QPushButton { color: #9AA0BA; background: transparent; border: none; "
+            "border-radius: 6px; font-size: 17px; font-weight: 400; padding-bottom: 2px; }"
+            "QPushButton:hover { color: #F5F3F8; background: #29304a; }"
+        )
+        close_btn.clicked.connect(parent_dialog.reject)
+        lay.addWidget(close_btn)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_pos = event.globalPos() - self.parent_dialog.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None and (event.buttons() & Qt.LeftButton):
+            self.parent_dialog.move(event.globalPos() - self._drag_pos)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+
+
+class ConfirmDialog(QDialog):
+    def __init__(self, window_title, title, message, confirm_text, cancel_text):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.Dialog | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setWindowTitle(window_title)
+        self.setFixedWidth(464)
+        self._shown_at = 0.0
+        self._decided = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        header = HeaderBar(window_title, self)
+        root.addWidget(header)
+
+        divider = QFrame(self)
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background-color: #2b324b; border: none;")
+        root.addWidget(divider)
+
+        body = QWidget(self)
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(24, 22, 24, 20)
+        body_lay.setSpacing(20)
+
+        content_row = QHBoxLayout()
+        content_row.setSpacing(16)
+        content_row.setAlignment(Qt.AlignTop)
+
+        badge = WarningBadge(body)
+        badge_wrap = QVBoxLayout()
+        badge_wrap.setContentsMargins(0, 2, 0, 0)
+        badge_wrap.addWidget(badge)
+        badge_wrap.addStretch(1)
+        content_row.addLayout(badge_wrap)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(7)
+
+        title_lbl = QLabel(title, body)
+        title_lbl.setWordWrap(True)
+        title_lbl.setStyleSheet("color: #F5F3F8; font-size: 15px; font-weight: 700; background: transparent;")
+        text_col.addWidget(title_lbl)
+
+        msg_lbl = QLabel(message, body)
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setStyleSheet("color: #B8BED6; font-size: 12.5px; line-height: 1.45; background: transparent;")
+        text_col.addWidget(msg_lbl)
+
+        content_row.addLayout(text_col, 1)
+        body_lay.addLayout(content_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        btn_row.addStretch(1)
+
+        cancel_btn = QPushButton(cancel_text, body)
+        cancel_btn.setMinimumHeight(34)
+        cancel_btn.setStyleSheet(
+            "QPushButton { background-color: #252b44; color: #F5F3F8; border: 1px solid #3a4262; "
+            "border-radius: 7px; padding: 6px 18px; font-size: 12.5px; font-weight: 500; }"
+            "QPushButton:hover { background-color: #2f3756; border-color: #4b557b; }"
+            "QPushButton:pressed { background-color: #1f243a; }"
+        )
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+
+        confirm_btn = QPushButton(confirm_text, body)
+        confirm_btn.setMinimumHeight(34)
+        confirm_btn.setDefault(True)
+        confirm_btn.setAutoDefault(True)
+        confirm_btn.setStyleSheet(
+            "QPushButton { background-color: #5F67BB; color: #FFFFFF; border: 1px solid #757DD1; "
+            "border-radius: 7px; padding: 6px 18px; font-size: 12.5px; font-weight: 600; }"
+            "QPushButton:hover { background-color: #6d75cc; border-color: #858dd8; }"
+            "QPushButton:pressed { background-color: #5058a8; }"
+        )
+        confirm_btn.clicked.connect(self.accept)
+        btn_row.addWidget(confirm_btn)
+
+        body_lay.addLayout(btn_row)
+        root.addWidget(body)
+
+        self.adjustSize()
+        self._center_on_screen()
+
+    def _center_on_screen(self):
+        screen = QApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            self.move(
+                geo.x() + (geo.width() - self.width()) // 2,
+                geo.y() + (geo.height() - self.height()) // 2,
+            )
+
+    def bring_to_front(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        try:
+            subprocess.Popen(
+                ["/usr/bin/wmctrl", "-i", "-a", hex(int(self.winId()))],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._shown_at = time.monotonic()
+        self.raise_()
+        self.activateWindow()
+        try:
+            wid = str(int(self.winId()))
+            w = max(1, self.width() - 8)
+            h = max(1, self.height() - 8)
+            subprocess.Popen(
+                [
+                    "xprop", "-id", wid,
+                    "-f", "_KDE_NET_WM_BLUR_BEHIND_REGION", "32c",
+                    "-set", "_KDE_NET_WM_BLUR_BEHIND_REGION", f"4,4,{w},{h}",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+    def accept(self):
+        self._decided = True
+        super().accept()
+
+    def reject(self):
+        self._decided = True
+        super().reject()
+
+    def event(self, ev):
+        if ev.type() == QEvent.WindowDeactivate and not self._decided and self._shown_at > 0:
+            if time.monotonic() - self._shown_at > 0.30:
+                self.reject()
+                return True
+        return super().event(ev)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.reject()
+            return
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        p.setBrush(QColor(22, 26, 42, 204))
+        p.setPen(QPen(QColor(255, 255, 255, 36), 1.0))
+        p.drawRoundedRect(rect, 12.0, 12.0)
+        grad = QLinearGradient(16.0, 1.5, self.width() - 16.0, 1.5)
+        grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+        grad.setColorAt(0.5, QColor(255, 255, 255, 58))
+        grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.setPen(QPen(grad, 1.0))
+        p.drawLine(QPointF(16.0, 1.5), QPointF(self.width() - 16.0, 1.5))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Class DOS confirmation modal")
+    parser.add_argument("--window-title", default="Konfirmasi — Class DOS")
+    parser.add_argument("--title", default="Hentikan Layanan Web Server?")
+    parser.add_argument(
+        "--message",
+        default="Apache dan MariaDB saat ini sedang berjalan di latar belakang. "
+        "Menghentikan layanan akan memutus semua koneksi lokal ke website dan database Anda.",
+    )
+    parser.add_argument("--confirm-text", default="Hentikan Layanan")
+    parser.add_argument("--cancel-text", default="Batal")
+    args = parser.parse_args()
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("Class DOS")
+    app.setApplicationDisplayName("Class DOS")
+    if os.path.exists("/usr/share/class-dos/dos-white-tight.png"):
+        app.setWindowIcon(QIcon("/usr/share/class-dos/dos-white-tight.png"))
+    app.setFont(QFont("Ubuntu", 10))
+
+    sock_name = f"classdos-confirm-{os.getuid()}"
+    probe = QLocalSocket()
+    probe.connectToServer(sock_name)
+    if probe.waitForConnected(250):
+        probe.write(b"raise\n")
+        probe.flush()
+        probe.waitForBytesWritten(250)
+        probe.disconnectFromServer()
+        sys.exit(1)
+
+    QLocalServer.removeServer(sock_name)
+    server = QLocalServer()
+    server.listen(sock_name)
+
+    dlg = ConfirmDialog(args.window_title, args.title, args.message, args.confirm_text, args.cancel_text)
+
+    def on_new_conn():
+        conn = server.nextPendingConnection()
+        if conn:
+            conn.waitForReadyRead(100)
+            conn.close()
+            dlg.bring_to_front()
+
+    server.newConnection.connect(on_new_conn)
+
+    res = dlg.exec_()
+    server.close()
+    QLocalServer.removeServer(sock_name)
+    sys.exit(0 if res == QDialog.Accepted else 1)
+
+
+if __name__ == "__main__":
+    main()

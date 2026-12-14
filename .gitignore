@@ -1,0 +1,21 @@
+# Large disk images & build artifacts (never commit to Git)
+*.iso
+*.iso.sha256.tmp
+*.qcow2
+*.vdi
+*.vmdk
+*.img
+*.squashfs
+*.tar.gz
+*.zip
+
+# Secrets, local env, & temporary files
+.env
+*.key
+*.pem
+*.bak
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

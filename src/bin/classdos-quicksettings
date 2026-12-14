@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""Class DOS quick-settings helper. Used by the org.classdos.quicksettings plasmoid.
+Outputs real system state as JSON; toggles real system settings on request.
+Never fakes a state."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+
+def run(cmd, timeout=5):
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        return r.stdout.strip(), r.returncode
+    except Exception:
+        return "", 1
+
+
+def spawn_detached(cmd):
+    try:
+        subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
+
+
+def wifi():
+    out, _ = run(["nmcli", "-t", "-f", "WIFI", "g"])
+    return out.strip().lower() == "enabled"
+
+
+def wifi_ssid():
+    out, _ = run(["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"])
+    for line in out.splitlines():
+        if line.startswith("yes:"):
+            return line[4:]
+    # Check if wired ethernet is connected when Wi-Fi HW is absent
+    dev_out, _ = run(["nmcli", "-t", "-f", "TYPE,STATE,DEVICE", "dev"])
+    for line in dev_out.splitlines():
+        parts = line.split(":")
+        if len(parts) >= 3 and parts[0] == "ethernet" and parts[1] == "connected":
+            return f"Kabel ({parts[2]})"
+    return ""
+
+
+def has_bt_adapter():
+    out, rc = run(["bluetoothctl", "list"])
+    return rc == 0 and bool(out.strip())
+
+
+def bluetooth_state():
+    if has_bt_adapter():
+        out, _ = run(["bluetoothctl", "show"])
+        on = "Powered: yes" in out
+        return on, ("Aktif" if on else "Mati")
+    return False, "Tidak ada adapter"
+
+
+def dnd():
+    out, rc = run([
+        "qdbus",
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications.Inhibited",
+    ])
+    if rc == 0 and out.strip().lower() in ("true", "false"):
+        return out.strip().lower() == "true"
+    return False
+
+
+def nightcolor():
+    out, rc = run([
+        "qdbus",
+        "org.kde.KWin",
+        "/ColorCorrect",
+        "org.kde.kwin.ColorCorrect.enabled",
+    ])
+    if rc == 0 and out.strip().lower() in ("true", "false"):
+        return out.strip().lower() == "true"
+    out2, _ = run(["kreadconfig5", "--file", "kwinrc", "--group", "NightColor", "--key", "Active"])
+    return out2.strip().lower() == "true"
+
+
+def airplane():
+    out, rc = run(["nmcli", "networking"])
+    if rc == 0 and out.strip().lower() == "disabled":
+        return True
+    st, _ = run(["nmcli", "-t", "-f", "STATE", "g"])
+    return "asleep" in st.lower() or "disabled" in st.lower()
+
+
+def volume():
+    out, _ = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])
+    m = re.search(r"(\d+)%", out)
+    return min(100, max(0, int(m.group(1)))) if m else 0
+
+
+def xrandr_output_and_brightness():
+    out, rc = run(["xrandr", "--verbose"])
+    if rc != 0:
+        return None, 100
+    cur_output = None
+    for line in out.splitlines():
+        m_conn = re.match(r"^(\S+)\s+connected\b", line)
+        if m_conn:
+            cur_output = m_conn.group(1)
+            continue
+        if cur_output and "Brightness:" in line:
+            m_b = re.search(r"Brightness:\s*([0-9.]+)", line)
+            if m_b:
+                val = float(m_b.group(1))
+                # Map 0.30..1.00 -> 0..100
+                pct = round(max(0.0, min(1.0, (val - 0.30) / 0.70)) * 100)
+                return cur_output, pct
+    return cur_output, 100
+
+
+def brightness():
+    out, rc = run(["brightnessctl", "g"])
+    if rc == 0 and out.isdigit():
+        mx, _ = run(["brightnessctl", "m"])
+        if mx.isdigit() and int(mx) > 0:
+            return round(int(out) * 100 / int(mx))
+    try:
+        for d in os.listdir("/sys/class/backlight"):
+            cur = open(f"/sys/class/backlight/{d}/brightness").read().strip()
+            mx = open(f"/sys/class/backlight/{d}/max_brightness").read().strip()
+            if cur.isdigit() and mx.isdigit() and int(mx) > 0:
+                return round(int(cur) * 100 / int(mx))
+    except Exception:
+        pass
+    _, pct = xrandr_output_and_brightness()
+    return pct
+
+
+def battery():
+    out, rc = run(["upower", "-e"])
+    if rc != 0:
+        return {"present": False}
+    for line in out.splitlines():
+        if "battery" in line.lower():
+            info, _ = run(["upower", "-i", line.strip()])
+            pct = None
+            state = ""
+            tte = ""
+            m = re.search(r"percentage:\s*(\d+)%", info)
+            if m:
+                pct = int(m.group(1))
+            m2 = re.search(r"state:\s*(\w+)", info)
+            if m2:
+                state = m2.group(1)
+            m3 = re.search(r"time to (?:empty|full):\s*([\d.]+)\s*hours", info)
+            if m3:
+                h = float(m3.group(1))
+                tte = f"{int(h)}j {int((h % 1) * 60)}m"
+            return {"present": True, "percent": pct, "state": state, "time": tte}
+    return {"present": False}
+
+
+def power_profiles_available():
+    out, rc = run(["powerprofilesctl", "list"])
+    if rc != 0:
+        return []
+    profs = []
+    for line in out.splitlines():
+        s = line.strip().lstrip("*").strip()
+        if s.endswith(":"):
+            name = s[:-1].strip()
+            if name in ("power-saver", "balanced", "performance"):
+                profs.append(name)
+    order = ["power-saver", "balanced", "performance"]
+    return [p for p in order if p in profs]
+
+
+def power_profile():
+    out, rc = run(["powerprofilesctl", "get"])
+    if rc == 0 and out.strip():
+        return out.strip()
+    return "balanced"
+
+
+def power_label(p):
+    return {
+        "power-saver": "Hemat Daya",
+        "balanced": "Seimbang",
+        "performance": "Performa",
+    }.get(p, p)
+
+
+def apache_mariadb():
+    def active(svc):
+        out, _ = run(["systemctl", "is-active", svc])
+        return out.strip() == "active"
+
+    return active("apache2") and active("mariadb")
+
+
+def status():
+    bt_on, bt_lbl = bluetooth_state()
+    pprof = power_profile()
+    print(json.dumps({
+        "wifi": wifi(),
+        "wifi_ssid": wifi_ssid(),
+        "bluetooth": bt_on,
+        "bluetooth_label": bt_lbl,
+        "dnd": dnd(),
+        "nightcolor": nightcolor(),
+        "airplane": airplane(),
+        "volume": volume(),
+        "brightness": brightness(),
+        "battery": battery(),
+        "webstack": apache_mariadb(),
+        "power_profile": pprof,
+        "power_label": power_label(pprof),
+    }))
+
+
+def toggle(name):
+    if name == "wifi":
+        run(["nmcli", "radio", "wifi", "off" if wifi() else "on"])
+    elif name == "bluetooth":
+        if has_bt_adapter():
+            bt_on, _ = bluetooth_state()
+            if not bt_on:
+                run(["rfkill", "unblock", "bluetooth"])
+            run(["bluetoothctl", "power", "off" if bt_on else "on"])
+        # No Bluetooth controller hardware present (e.g. VM)
+    elif name == "nightcolor":
+        want = not nightcolor()
+        run(["kwriteconfig5", "--file", "kwinrc", "--group", "NightColor", "--key", "Active", "true" if want else "false"])
+        run(["kwriteconfig5", "--file", "kwinrc", "--group", "NightColor", "--key", "Mode", "Constant"])
+        run(["kwriteconfig5", "--file", "kwinrc", "--group", "NightColor", "--key", "NightTemperature", "4000"])
+        run([
+            "gdbus", "emit", "--session",
+            "--object-path", "/kwinrc",
+            "--signal", "org.kde.kconfig.notify.ConfigChanged",
+            "{'NightColor': [b'Active', b'Mode', b'NightTemperature']}",
+        ])
+        time.sleep(0.25)
+    elif name == "airplane":
+        if airplane():
+            run(["nmcli", "networking", "on"])
+            run(["nmcli", "radio", "all", "on"])
+        else:
+            run(["nmcli", "radio", "all", "off"])
+            run(["nmcli", "networking", "off"])
+        time.sleep(0.2)
+    elif name == "power":
+        profs = power_profiles_available()
+        if profs:
+            cur = power_profile()
+            nxt = profs[(profs.index(cur) + 1) % len(profs)] if cur in profs else profs[0]
+            run(["powerprofilesctl", "set", nxt])
+    status()
+
+
+def set_volume(v):
+    v = max(0, min(100, v))
+    run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{v}%"])
+    status()
+
+
+def set_brightness(v):
+    v = max(0, min(100, v))
+    _, rc = run(["brightnessctl", "s", f"{v}%"])
+    if rc != 0:
+        did_sysfs = False
+        try:
+            for d in os.listdir("/sys/class/backlight"):
+                mx = int(open(f"/sys/class/backlight/{d}/max_brightness").read().strip())
+                open(f"/sys/class/backlight/{d}/brightness", "w").write(str(round(mx * v / 100)))
+                did_sysfs = True
+        except Exception:
+            pass
+        if not did_sysfs:
+            out_name, _ = xrandr_output_and_brightness()
+            if out_name:
+                bval = 0.30 + 0.70 * (v / 100.0)
+                run(["xrandr", "--output", out_name, "--brightness", f"{bval:.2f}"])
+    status()
+
+
+def webstack_confirm_worker():
+    is_on = apache_mariadb()
+    if is_on:
+        cmd = [
+            "/usr/local/bin/classdos-confirm",
+            "--window-title", "Konfirmasi — Class DOS",
+            "--title", "Hentikan Layanan Web Server?",
+            "--message",
+            "Apache dan MariaDB saat ini sedang berjalan di latar belakang. "
+            "Menghentikan layanan akan memutus semua koneksi lokal ke website dan database Anda.",
+            "--confirm-text", "Hentikan Layanan",
+            "--cancel-text", "Batal",
+        ]
+        action = "stop"
+    else:
+        cmd = [
+            "/usr/local/bin/classdos-confirm",
+            "--window-title", "Konfirmasi — Class DOS",
+            "--title", "Mulai Layanan Web Server?",
+            "--message",
+            "Apache dan MariaDB saat ini sedang berhenti. "
+            "Menjalankan layanan akan mengaktifkan kembali akses lokal ke website dan database Anda.",
+            "--confirm-text", "Mulai Layanan",
+            "--cancel-text", "Batal",
+        ]
+        action = "start"
+    r = subprocess.run(cmd)
+    if r.returncode == 0:
+        res = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", action, "apache2", "mariadb"])
+        if res.returncode == 0:
+            msg = "Apache & MariaDB berhasil dihentikan." if action == "stop" else "Apache & MariaDB berhasil dijalankan."
+            run(["notify-send", "-a", "Class DOS", "-i", "preferences-system-network", "Web Server", msg])
+        else:
+            run(["notify-send", "-a", "Class DOS", "-u", "critical", "Web Server", f"Gagal menjalankan systemctl {action} apache2 mariadb."])
+
+
+def enable_popup_blur():
+    # Set _KDE_NET_WM_BLUR_BEHIND_REGION inset by 8px on our glass popup window
+    run([
+        "xprop", "-name", "ClassDOSQuickSettingsPopup",
+        "-f", "_KDE_NET_WM_BLUR_BEHIND_REGION", "32c",
+        "-set", "_KDE_NET_WM_BLUR_BEHIND_REGION", "8,8,348,454",
+    ])
+
+
+def parse_args(argv):
+    clean = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--seq":
+            i += 2
+            continue
+        clean.append(argv[i])
+        i += 1
+    return clean
+
+
+if __name__ == "__main__":
+    args = parse_args(sys.argv[1:])
+    if not args:
+        status()
+    elif args[0] == "toggle" and len(args) > 1:
+        toggle(args[1])
+    elif args[0] == "volume" and len(args) > 1:
+        set_volume(int(args[1]))
+    elif args[0] == "brightness" and len(args) > 1:
+        set_brightness(int(args[1]))
+    elif args[0] == "open-settings":
+        spawn_detached(["/usr/bin/systemsettings"])
+        status()
+    elif args[0] == "lock":
+        spawn_detached(["qdbus", "org.freedesktop.ScreenSaver", "/ScreenSaver", "Lock"])
+        status()
+    elif args[0] == "logout":
+        spawn_detached(["qdbus", "org.kde.ksmserver", "/KSMServer", "logout", "0", "0", "0"])
+        status()
+    elif args[0] == "shutdown":
+        spawn_detached(["qdbus", "org.kde.ksmserver", "/KSMServer", "logout", "1", "2", "0"])
+        status()
+    elif args[0] == "toggle-webstack":
+        spawn_detached(["/usr/local/bin/classdos-quicksettings", "_webstack-worker"])
+        status()
+    elif args[0] == "_webstack-worker":
+        webstack_confirm_worker()
+    elif args[0] == "blur-popup":
+        enable_popup_blur()
+    else:
+        status()

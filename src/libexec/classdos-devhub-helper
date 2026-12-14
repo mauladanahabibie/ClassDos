@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""
+Class DOS DevHub privileged helper (invoked via sudo -n).
+Strictly whitelisted actions:
+  service <start|stop|restart> <svc>
+  autostart <enable|disable> <svc>
+  webstack <start|stop>
+  install <module_id>
+  install-version <php|node|java|python|go> <version>
+  switch-version <php|java> <version>
+  setup-mariadb <user> <pass> <port> [dbname]
+  setup-postgres <user> <pass> <port> [dbname]
+  setup-redis <pass> <port>
+  setup-apache <port> <docroot>
+  setup-nginx <port> <docroot>
+"""
+import glob
+import os
+import platform
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ALLOWED_SERVICES = {"apache2", "mariadb", "nginx", "postgresql", "redis-server", "docker"}
+ALLOWED_ACTIONS = {"start", "stop", "restart"}
+
+INSTALL_MAP = {
+    "composer": ["composer"],
+    "php-ext": ["php-mysql", "php-curl", "php-mbstring", "php-xml", "php-zip", "php-gd", "php-sqlite3"],
+    "pip": ["python3-pip", "python3-venv"],
+    "go": ["golang-go"],
+    "java": ["openjdk-21-jdk"],
+    "nginx": ["nginx"],
+    "postgresql": ["postgresql", "postgresql-contrib"],
+    "redis": ["redis-server"],
+    "docker": ["docker.io", "docker-compose-v2"],
+    "gh": ["gh"],
+    "adminer": ["adminer"],
+}
+
+VERSION_CATALOG = {
+    "php": {"7.4", "8.0", "8.1", "8.2", "8.3", "8.4"},
+    "node": {"18", "20", "22", "24"},
+    "java": {"8", "11", "17", "21"},
+    "python": {"3.11", "3.12", "3.13"},
+    "go": {"1.22": "1.22.12", "1.23": "1.23.6", "1.24": "1.24.1"},
+}
+
+
+def run_stream(cmd, env=None):
+    print(f"$ {' '.join(cmd)}", flush=True)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    for line in p.stdout:
+        print(line, end="", flush=True)
+    return p.wait()
+
+
+def apt_env():
+    env = os.environ.copy()
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    return env
+
+
+def valid_ident(s, allow_empty=False):
+    if allow_empty and s == "":
+        return True
+    return bool(re.fullmatch(r"[a-zA-Z0-9_]{1,48}", s))
+
+
+def valid_port(s):
+    if not s.isdigit():
+        return False
+    p = int(s)
+    return 1 <= p <= 65535
+
+
+def valid_docroot(s):
+    if not s or not s.startswith("/") or ".." in s:
+        return False
+    return bool(re.fullmatch(r"/[a-zA-Z0-9_./ -]{1,200}", s))
+
+
+def target_user():
+    u = os.environ.get("SUDO_USER", "").strip()
+    if u and u != "root" and re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", u):
+        try:
+            pwd.getpwnam(u)
+            return u
+        except KeyError:
+            pass
+    for fallback in ("classdos",):
+        try:
+            pwd.getpwnam(fallback)
+            return fallback
+        except KeyError:
+            pass
+    return ""
+
+
+def cmd_service(action, svc):
+    if action not in ALLOWED_ACTIONS or svc not in ALLOWED_SERVICES:
+        print(f"ERROR: Action/service tidak diizinkan: {action} {svc}", flush=True)
+        return 1
+    rc = run_stream(["/usr/bin/systemctl", action, svc])
+    if rc == 0:
+        print(f"OK: {svc} -> {action} berhasil.", flush=True)
+    return rc
+
+
+def cmd_autostart(action, svc):
+    if action not in ("enable", "disable") or svc not in ALLOWED_SERVICES:
+        print(f"ERROR: Autostart action/service tidak diizinkan: {action} {svc}", flush=True)
+        return 1
+    rc = run_stream(["/usr/bin/systemctl", action, svc])
+    if rc == 0:
+        print(f"OK: Autostart boot {svc} -> {action}.", flush=True)
+    return rc
+
+
+def cmd_webstack(action):
+    if action not in ("start", "stop"):
+        print(f"ERROR: Action webstack tidak valid: {action}", flush=True)
+        return 1
+    rc = run_stream(["/usr/bin/systemctl", action, "apache2", "mariadb"])
+    if rc == 0:
+        print(f"OK: Web Stack (Apache2 & MariaDB) -> {action} berhasil.", flush=True)
+    return rc
+
+
+def cmd_install(mod):
+    if mod not in INSTALL_MAP:
+        print(f"ERROR: Modul tidak dikenal: {mod}", flush=True)
+        return 1
+    env = apt_env()
+    pkgs = INSTALL_MAP[mod]
+    print(f"==> Memperbarui daftar paket & memasang {mod} ({', '.join(pkgs)})...", flush=True)
+    rc = run_stream(["/usr/bin/apt-get", "update", "-qq"], env=env)
+    if rc != 0:
+        print("WARN: apt-get update gagal (cek koneksi internet), mencoba cache lokal...", flush=True)
+    rc = run_stream(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", *pkgs], env=env)
+    if rc != 0:
+        print("ERROR: Instalasi gagal. Pastikan koneksi internet aktif dan tidak ada proses apt lain.", flush=True)
+        return rc
+
+    if mod == "docker":
+        u = target_user()
+        if u:
+            run_stream(["/usr/sbin/usermod", "-aG", "docker", u])
+            print(f"OK: User '{u}' ditambahkan ke grup docker (re-login untuk efek penuh).", flush=True)
+        run_stream(["/usr/bin/systemctl", "enable", "--now", "docker"])
+    elif mod == "nginx":
+        if os.path.exists("/usr/sbin/apache2"):
+            setup_nginx("8080", "/var/www/html")
+        else:
+            run_stream(["/usr/bin/systemctl", "enable", "--now", "nginx"])
+    elif mod == "postgresql":
+        run_stream(["/usr/bin/systemctl", "enable", "--now", "postgresql"])
+    elif mod == "redis":
+        run_stream(["/usr/bin/systemctl", "enable", "--now", "redis-server"])
+    elif mod == "adminer":
+        run_stream(["/usr/sbin/a2enconf", "adminer"])
+        run_stream(["/usr/bin/systemctl", "reload", "apache2"])
+
+    print(f"DONE: Instalasi {mod} selesai!", flush=True)
+    return 0
+
+
+
+def cmd_uninstall(mod):
+    if mod not in INSTALL_MAP:
+        print(f"ERROR: Modul tidak dapat dihapus atau tidak dikenal: {mod}", flush=True)
+        return 1
+    env = apt_env()
+    pkgs = INSTALL_MAP[mod]
+    print(f"==> Menghapus modul {mod} ({', '.join(pkgs)})...", flush=True)
+
+    svc_map = {
+        "nginx": "nginx",
+        "postgresql": "postgresql",
+        "redis": "redis-server",
+        "docker": "docker",
+    }
+    if mod in svc_map:
+        run_stream(["/usr/bin/systemctl", "disable", "--now", svc_map[mod]])
+    elif mod == "adminer":
+        run_stream(["/usr/sbin/a2disconf", "adminer"])
+        run_stream(["/usr/bin/systemctl", "reload", "apache2"])
+
+    rc = run_stream(["/usr/bin/apt-get", "remove", "-y", *pkgs], env=env)
+    if rc != 0:
+        print("ERROR: Penghapusan gagal. Pastikan tidak ada proses apt lain yang berjalan.", flush=True)
+        return rc
+    run_stream(["/usr/bin/apt-get", "autoremove", "-y", "-qq"], env=env)
+    print(f"DONE: Modul {mod} berhasil dihapus dari sistem!", flush=True)
+    return 0
+
+def switch_php(ver):
+    if ver not in VERSION_CATALOG["php"]:
+        print(f"ERROR: Versi PHP tidak didukung: {ver}", flush=True)
+        return 1
+    php_bin = f"/usr/bin/php{ver}"
+    if not os.path.exists(php_bin):
+        print(f"ERROR: PHP {ver} belum terpasang. Install terlebih dahulu.", flush=True)
+        return 1
+    rc = run_stream(["/usr/bin/update-alternatives", "--set", "php", php_bin])
+    if rc != 0:
+        return rc
+    if os.path.exists("/usr/sbin/a2enmod"):
+        for mod_load in glob.glob("/etc/apache2/mods-enabled/php*.load"):
+            mname = os.path.basename(mod_load).replace(".load", "")
+            if mname != f"php{ver}":
+                run_stream(["/usr/sbin/a2dismod", mname])
+        if os.path.exists(f"/etc/apache2/mods-available/php{ver}.load"):
+            run_stream(["/usr/sbin/a2enmod", f"php{ver}"])
+            run_stream(["/usr/bin/systemctl", "restart", "apache2"])
+    print(f"OK: PHP aktif beralih ke versi {ver} (CLI & Apache2).", flush=True)
+    return 0
+
+
+def switch_java(ver):
+    if ver not in VERSION_CATALOG["java"]:
+        print(f"ERROR: Versi OpenJDK tidak didukung: {ver}", flush=True)
+        return 1
+    candidates = glob.glob(f"/usr/lib/jvm/java-{ver}-openjdk-*/bin/java")
+    if not candidates:
+        print(f"ERROR: OpenJDK {ver} belum terpasang.", flush=True)
+        return 1
+    java_bin = candidates[0]
+    javac_bin = java_bin + "c"
+    rc = run_stream(["/usr/bin/update-alternatives", "--set", "java", java_bin])
+    if os.path.exists(javac_bin):
+        run_stream(["/usr/bin/update-alternatives", "--set", "javac", javac_bin])
+    if rc == 0:
+        print(f"OK: OpenJDK aktif beralih ke versi {ver}.", flush=True)
+    return rc
+
+
+def ensure_launchpad_ppa(name, ppa_path, key_fpr):
+    """Add a Launchpad PPA directly for Ubuntu 24.04 (noble) without add-apt-repository
+    so custom /etc/os-release (Classdos/ijen) never triggers NoDistroTemplateException."""
+    list_path = f"/etc/apt/sources.list.d/classdos-{name}.list"
+    key_path = f"/etc/apt/keyrings/classdos-{name}.gpg"
+    if os.path.isfile(list_path) and os.path.isfile(key_path):
+        return 0
+    os.makedirs("/etc/apt/keyrings", exist_ok=True)
+    print(f"==> Menambahkan repositori PPA {ppa_path} (Ubuntu 24.04 noble)...", flush=True)
+    key_url = f"https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x{key_fpr}"
+    p_curl = subprocess.run(["/usr/bin/curl", "-fsSL", key_url], capture_output=True)
+    if p_curl.returncode != 0 or not p_curl.stdout:
+        print(f"ERROR: Gagal mengunduh GPG key untuk {ppa_path}.", flush=True)
+        return 1
+    p_gpg = subprocess.run(["/usr/bin/gpg", "--dearmor", "--yes", "-o", key_path], input=p_curl.stdout, capture_output=True)
+    if p_gpg.returncode != 0:
+        print(f"ERROR: Gagal memproses GPG key: {p_gpg.stderr.decode(errors='replace')}", flush=True)
+        return 1
+    os.chmod(key_path, 0o644)
+    with open(list_path, "w") as f:
+        f.write(f"deb [signed-by={key_path}] https://ppa.launchpadcontent.net/{ppa_path}/ubuntu noble main\n")
+    return 0
+
+
+VERSIONS_DIR = "/usr/local/lib/classdos-versions"
+
+
+def _symlink_force(target, link_path):
+    if os.path.lexists(link_path):
+        os.unlink(link_path)
+    os.symlink(target, link_path)
+
+
+def switch_node(ver):
+    if ver not in VERSION_CATALOG["node"]:
+        print(f"ERROR: Versi Node.js tidak valid: {ver}", flush=True)
+        return 1
+    vdir = os.path.join(VERSIONS_DIR, "node", ver, "bin")
+    if os.path.isfile(os.path.join(vdir, "node")):
+        for b in ("node", "npm", "npx", "corepack"):
+            src_bin = os.path.join(vdir, b)
+            if os.path.exists(src_bin):
+                _symlink_force(src_bin, f"/usr/local/bin/{b}")
+        print(f"OK: Node.js aktif beralih ke versi {ver}.x.", flush=True)
+        return 0
+    # Fallback: built-in system /usr/bin/node (if matches requested major version)
+    if os.path.isfile("/usr/bin/node"):
+        r = subprocess.run(["/usr/bin/node", "-v"], capture_output=True, text=True)
+        m = re.match(r"v(\d+)\.", r.stdout.strip())
+        if m and m.group(1) == ver:
+            for b in ("node", "npm", "npx", "corepack"):
+                lp = f"/usr/local/bin/{b}"
+                if os.path.islink(lp) and VERSIONS_DIR in os.readlink(lp):
+                    os.unlink(lp)
+            print(f"OK: Node.js aktif beralih ke versi bawaan {ver}.x (/usr/bin/node).", flush=True)
+            return 0
+    print(f"ERROR: Node.js {ver}.x belum terpasang.", flush=True)
+    return 1
+
+
+def switch_go(ver):
+    if ver not in VERSION_CATALOG["go"]:
+        print(f"ERROR: Versi Go tidak valid: {ver}", flush=True)
+        return 1
+    vdir = os.path.join(VERSIONS_DIR, "go", ver, "bin")
+    if not os.path.isfile(os.path.join(vdir, "go")):
+        print(f"ERROR: Go {ver} belum terpasang.", flush=True)
+        return 1
+    _symlink_force(os.path.join(vdir, "go"), "/usr/local/bin/go")
+    if os.path.exists(os.path.join(vdir, "gofmt")):
+        _symlink_force(os.path.join(vdir, "gofmt"), "/usr/local/bin/gofmt")
+    print(f"OK: Go aktif beralih ke versi {ver}.", flush=True)
+    return 0
+
+
+def switch_python(ver):
+    if ver not in VERSION_CATALOG["python"]:
+        print(f"ERROR: Versi Python tidak valid: {ver}", flush=True)
+        return 1
+    py_bin = f"/usr/bin/python{ver}"
+    if not os.path.isfile(py_bin):
+        print(f"ERROR: Python {ver} belum terpasang.", flush=True)
+        return 1
+    # Only switch /usr/local/bin/python (NEVER touch /usr/bin/python3 used by Ubuntu APT/KDE)
+    _symlink_force(py_bin, "/usr/local/bin/python")
+    print(f"OK: Perintah 'python' aktif beralih ke Python {ver} (python3 sistem tetap aman).", flush=True)
+    return 0
+
+
+def cmd_install_version(tool, ver):
+    env = apt_env()
+    if tool == "php":
+        if ver not in VERSION_CATALOG["php"]:
+            print(f"ERROR: Versi PHP tidak valid: {ver}", flush=True)
+            return 1
+        if ver != "8.3":
+            rc = ensure_launchpad_ppa("ondrej-php", "ondrej/php", "14AA40EC0831756756D7F66C4F4EA0AAE5267A6C")
+            if rc != 0:
+                return rc
+        run_stream(["/usr/bin/apt-get", "update", "-qq"], env=env)
+        pkgs = [
+            f"php{ver}", f"php{ver}-cli", f"php{ver}-common",
+            f"php{ver}-mysql", f"php{ver}-mbstring", f"php{ver}-xml",
+            f"php{ver}-curl", f"php{ver}-zip", f"libapache2-mod-php{ver}",
+        ]
+        rc = run_stream(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", *pkgs], env=env)
+        if rc != 0:
+            return rc
+        return switch_php(ver)
+
+    elif tool == "node":
+        if ver not in VERSION_CATALOG["node"]:
+            print(f"ERROR: Versi Node.js tidak valid: {ver}", flush=True)
+            return 1
+        arch = "arm64" if platform.machine() in ("aarch64", "arm64") else "x64"
+        print(f"==> Mengunduh daftar rilis resmi Node.js {ver}.x ({arch})...", flush=True)
+        r = subprocess.run(["/usr/bin/curl", "-fsSL", f"https://nodejs.org/dist/latest-v{ver}.x/SHASUMS256.txt"], capture_output=True, text=True)
+        if r.returncode != 0:
+            print("ERROR: Gagal menghubungi nodejs.org (cek koneksi internet).", flush=True)
+            return 1
+        m = re.search(rf"(node-v{ver}\.\d+\.\d+-linux-{arch}\.tar\.xz)", r.stdout)
+        if not m:
+            print(f"ERROR: Arsip Node.js {ver}.x ({arch}) tidak ditemukan.", flush=True)
+            return 1
+        fname = m.group(1)
+        url = f"https://nodejs.org/dist/latest-v{ver}.x/{fname}"
+        dest = os.path.join(VERSIONS_DIR, "node", ver)
+        with tempfile.NamedTemporaryFile(suffix=".tar.xz", delete=False) as tf:
+            tar_path = tf.name
+        try:
+            print(f"==> Mengunduh {fname} (side-by-side, versi lama tetap disimpan)...", flush=True)
+            rc = run_stream(["/usr/bin/curl", "-fSL", url, "-o", tar_path])
+            if rc != 0:
+                return rc
+            if os.path.exists(dest):
+                shutil.rmtree(dest)
+            os.makedirs(dest, exist_ok=True)
+            rc = run_stream(["/usr/bin/tar", "-xJf", tar_path, "--strip-components=1", "-C", dest])
+            if rc != 0:
+                return rc
+            return switch_node(ver)
+        finally:
+            if os.path.exists(tar_path):
+                os.remove(tar_path)
+
+    elif tool == "java":
+        if ver not in VERSION_CATALOG["java"]:
+            print(f"ERROR: Versi OpenJDK tidak valid: {ver}", flush=True)
+            return 1
+        run_stream(["/usr/bin/apt-get", "update", "-qq"], env=env)
+        rc = run_stream(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", f"openjdk-{ver}-jdk"], env=env)
+        if rc != 0:
+            return rc
+        return switch_java(ver)
+
+    elif tool == "python":
+        if ver not in VERSION_CATALOG["python"]:
+            print(f"ERROR: Versi Python tidak valid: {ver}", flush=True)
+            return 1
+        if ver == "3.12":
+            run_stream(["/usr/bin/apt-get", "update", "-qq"], env=env)
+            rc = run_stream(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", "python3-pip", "python3-venv"], env=env)
+            if rc == 0:
+                switch_python("3.12")
+            return rc
+        rc = ensure_launchpad_ppa("deadsnakes", "deadsnakes/ppa", "F23C5A6CF475977595C89F51BA6932366A755776")
+        if rc != 0:
+            return rc
+        run_stream(["/usr/bin/apt-get", "update", "-qq"], env=env)
+        rc = run_stream(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", f"python{ver}", f"python{ver}-venv"], env=env)
+        if rc != 0:
+            return rc
+        return switch_python(ver)
+
+    elif tool == "go":
+        if ver not in VERSION_CATALOG["go"]:
+            print(f"ERROR: Versi Go tidak valid: {ver}", flush=True)
+            return 1
+        exact = VERSION_CATALOG["go"][ver]
+        arch = "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"
+        url = f"https://go.dev/dl/go{exact}.linux-{arch}.tar.gz"
+        dest = os.path.join(VERSIONS_DIR, "go", ver)
+        with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tf:
+            tar_path = tf.name
+        try:
+            print(f"==> Mengunduh Go {exact} (side-by-side, versi lama tetap disimpan)...", flush=True)
+            rc = run_stream(["/usr/bin/curl", "-fSL", url, "-o", tar_path])
+            if rc != 0:
+                return rc
+            if os.path.exists(dest):
+                shutil.rmtree(dest)
+            os.makedirs(dest, exist_ok=True)
+            rc = run_stream(["/usr/bin/tar", "-xzf", tar_path, "--strip-components=1", "-C", dest])
+            if rc != 0:
+                return rc
+            return switch_go(ver)
+        finally:
+            if os.path.exists(tar_path):
+                os.remove(tar_path)
+
+    print(f"ERROR: Tool multi-versi tidak dikenal: {tool}", flush=True)
+    return 1
+
+
+def cmd_uninstall_version(tool, ver):
+    env = apt_env()
+    if tool == "php":
+        if ver not in VERSION_CATALOG["php"]:
+            print(f"ERROR: Versi PHP tidak valid: {ver}", flush=True)
+            return 1
+        # Check not active
+        r = subprocess.run(["/usr/bin/php", "-v"], capture_output=True, text=True)
+        m = re.search(r"PHP\s+(\d+\.\d+)", r.stdout)
+        if m and m.group(1) == ver:
+            print(f"ERROR: PHP {ver} sedang aktif. Pindah ke versi lain dulu sebelum menghapus.", flush=True)
+            return 1
+        run_stream(["/usr/sbin/a2dismod", f"php{ver}"])
+        rc = run_stream(["/usr/bin/apt-get", "remove", "-y", f"php{ver}", f"php{ver}-*", f"libapache2-mod-php{ver}"], env=env)
+        run_stream(["/usr/bin/apt-get", "autoremove", "-y", "-qq"], env=env)
+        if rc == 0:
+            print(f"DONE: PHP {ver} berhasil dihapus!", flush=True)
+        return rc
+
+    elif tool == "node":
+        if ver not in VERSION_CATALOG["node"]:
+            print(f"ERROR: Versi Node.js tidak valid: {ver}", flush=True)
+            return 1
+        # Check active node version first
+        r_act = subprocess.run(["/usr/bin/env", "node", "-v"], capture_output=True, text=True)
+        m_act = re.match(r"v(\d+)\.", r_act.stdout.strip())
+        if m_act and m_act.group(1) == ver:
+            print(f"ERROR: Node.js {ver}.x sedang aktif. Pindah ke versi lain dulu sebelum menghapus.", flush=True)
+            return 1
+        vdir = os.path.join(VERSIONS_DIR, "node", ver)
+        if os.path.isdir(vdir):
+            shutil.rmtree(vdir)
+            print(f"DONE: Node.js {ver}.x berhasil dihapus!", flush=True)
+            return 0
+        # Also support removing APT /usr/bin/node when another side-by-side version is active
+        if os.path.isfile("/usr/bin/node"):
+            r_sys = subprocess.run(["/usr/bin/node", "-v"], capture_output=True, text=True)
+            m_sys = re.match(r"v(\d+)\.", r_sys.stdout.strip())
+            if m_sys and m_sys.group(1) == ver:
+                rc = run_stream(["/usr/bin/apt-get", "remove", "-y", "nodejs"], env=env)
+                run_stream(["/usr/bin/apt-get", "autoremove", "-y", "-qq"], env=env)
+                if rc == 0:
+                    print(f"DONE: Node.js {ver}.x (paket sistem) berhasil dihapus!", flush=True)
+                return rc
+        print(f"ERROR: Node.js {ver}.x tidak ditemukan.", flush=True)
+        return 1
+
+    elif tool == "java":
+        if ver not in VERSION_CATALOG["java"]:
+            print(f"ERROR: Versi OpenJDK tidak valid: {ver}", flush=True)
+            return 1
+        r = subprocess.run(["/usr/bin/java", "-version"], capture_output=True, text=True)
+        m = re.search(r'version "(?:1\.)?(\d+)', r.stderr or r.stdout)
+        if m and m.group(1) == ver:
+            print(f"ERROR: OpenJDK {ver} sedang aktif. Pindah ke versi lain dulu sebelum menghapus.", flush=True)
+            return 1
+        rc = run_stream(["/usr/bin/apt-get", "remove", "-y", f"openjdk-{ver}-jdk", f"openjdk-{ver}-jre*"], env=env)
+        run_stream(["/usr/bin/apt-get", "autoremove", "-y", "-qq"], env=env)
+        if rc == 0:
+            print(f"DONE: OpenJDK {ver} berhasil dihapus!", flush=True)
+        return rc
+
+    elif tool == "python":
+        if ver not in VERSION_CATALOG["python"] or ver == "3.12":
+            print("ERROR: Python 3.12 bawaan sistem tidak boleh dihapus.", flush=True)
+            return 1
+        if os.path.islink("/usr/local/bin/python") and f"python{ver}" in os.readlink("/usr/local/bin/python"):
+            switch_python("3.12")
+        rc = run_stream(["/usr/bin/apt-get", "remove", "-y", f"python{ver}", f"python{ver}-*"], env=env)
+        run_stream(["/usr/bin/apt-get", "autoremove", "-y", "-qq"], env=env)
+        if rc == 0:
+            print(f"DONE: Python {ver} berhasil dihapus!", flush=True)
+        return rc
+
+    elif tool == "go":
+        if ver not in VERSION_CATALOG["go"]:
+            print(f"ERROR: Versi Go tidak valid: {ver}", flush=True)
+            return 1
+        vdir = os.path.join(VERSIONS_DIR, "go", ver)
+        if not os.path.isdir(vdir):
+            print(f"ERROR: Go {ver} tidak ditemukan di penyimpanan multi-versi.", flush=True)
+            return 1
+        if os.path.islink("/usr/local/bin/go") and vdir in os.readlink("/usr/local/bin/go"):
+            print(f"ERROR: Go {ver} sedang aktif. Pindah ke versi lain dulu sebelum menghapus.", flush=True)
+            return 1
+        shutil.rmtree(vdir)
+        print(f"DONE: Go {ver} berhasil dihapus!", flush=True)
+        return 0
+
+    print(f"ERROR: Tool multi-versi tidak dikenal: {tool}", flush=True)
+    return 1
+
+
+def setup_mariadb(user, password, port, dbname=""):
+    if not valid_ident(user) or not valid_port(port) or not valid_ident(dbname, allow_empty=True):
+        print("ERROR: Format username, nama database, atau port tidak valid.", flush=True)
+        return 1
+    if not password or any(c in password for c in "\r\n"):
+        print("ERROR: Password tidak boleh kosong atau mengandung baris baru.", flush=True)
+        return 1
+
+    os.makedirs("/etc/mysql/mariadb.conf.d", exist_ok=True)
+    conf_path = "/etc/mysql/mariadb.conf.d/60-classdos-devhub.cnf"
+    with open(conf_path, "w") as f:
+        f.write(f"[mysqld]\nport = {port}\nbind-address = 127.0.0.1\n")
+    print(f"==> Konfigurasi port MariaDB ({port}) ditulis ke {conf_path}", flush=True)
+
+    rc = run_stream(["/usr/bin/systemctl", "restart", "mariadb"])
+    if rc != 0:
+        return rc
+
+    esc_pass = password.replace("\\", "\\\\").replace("'", "\\'")
+    sql_lines = [
+        f"CREATE USER IF NOT EXISTS '{user}'@'localhost' IDENTIFIED BY '{esc_pass}';",
+        f"ALTER USER '{user}'@'localhost' IDENTIFIED BY '{esc_pass}';",
+        f"CREATE USER IF NOT EXISTS '{user}'@'127.0.0.1' IDENTIFIED BY '{esc_pass}';",
+        f"ALTER USER '{user}'@'127.0.0.1' IDENTIFIED BY '{esc_pass}';",
+    ]
+    if dbname:
+        sql_lines.append(f"CREATE DATABASE IF NOT EXISTS `{dbname}`;")
+        sql_lines.append(f"GRANT ALL PRIVILEGES ON `{dbname}`.* TO '{user}'@'localhost';")
+        sql_lines.append(f"GRANT ALL PRIVILEGES ON `{dbname}`.* TO '{user}'@'127.0.0.1';")
+    else:
+        sql_lines.append(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'localhost' WITH GRANT OPTION;")
+        sql_lines.append(f"GRANT ALL PRIVILEGES ON *.* TO '{user}'@'127.0.0.1' WITH GRANT OPTION;")
+    sql_lines.append("FLUSH PRIVILEGES;")
+
+    sql = "\n".join(sql_lines) + "\n"
+    p = subprocess.run(["/usr/bin/mariadb", "-u", "root"], input=sql, text=True, capture_output=True)
+    if p.returncode != 0:
+        print(f"ERROR MariaDB SQL: {p.stderr.strip()}", flush=True)
+        return p.returncode
+
+    print(f"OK: MariaDB siap! User='{user}', Port={port}" + (f", DB='{dbname}'" if dbname else " (Full Privileges)"), flush=True)
+    print(f"Koneksi: mariadb -u {user} -p -h 127.0.0.1 -P {port}", flush=True)
+    return 0
+
+
+def setup_postgres(user, password, port, dbname=""):
+    if not valid_ident(user) or not valid_port(port) or not valid_ident(dbname, allow_empty=True):
+        print("ERROR: Format username, nama database, atau port tidak valid.", flush=True)
+        return 1
+    if not password or any(c in password for c in "\r\n"):
+        print("ERROR: Password tidak boleh kosong atau mengandung baris baru.", flush=True)
+        return 1
+
+    pg_base = "/etc/postgresql"
+    if not os.path.isdir(pg_base):
+        print("ERROR: PostgreSQL belum terpasang.", flush=True)
+        return 1
+    for ver in sorted(os.listdir(pg_base)):
+        conf_d = os.path.join(pg_base, ver, "main", "conf.d")
+        if os.path.isdir(conf_d):
+            with open(os.path.join(conf_d, "60-classdos-devhub.conf"), "w") as f:
+                f.write(f"port = {port}\nlisten_addresses = 'localhost'\n")
+    rc = run_stream(["/usr/bin/systemctl", "restart", "postgresql"])
+    if rc != 0:
+        return rc
+
+    esc_pass = password.replace("'", "''")
+    sql = (
+        f"DO $$\nBEGIN\n"
+        f"  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{user}') THEN\n"
+        f"    CREATE ROLE \"{user}\" WITH LOGIN SUPERUSER PASSWORD '{esc_pass}';\n"
+        f"  ELSE\n"
+        f"    ALTER ROLE \"{user}\" WITH PASSWORD '{esc_pass}';\n"
+        f"  END IF;\n"
+        f"END $$;\n"
+    )
+    p = subprocess.run(
+        ["/usr/bin/su", "-", "postgres", "-c", f"psql -v ON_ERROR_STOP=1 -p {port}"],
+        input=sql,
+        text=True,
+        capture_output=True,
+    )
+    if p.returncode != 0:
+        print(f"ERROR PostgreSQL: {p.stderr.strip()}", flush=True)
+        return p.returncode
+    if dbname:
+        subprocess.run(
+            ["/usr/bin/su", "-", "postgres", "-c", f"createdb -p {port} -O {user} {dbname}"],
+            text=True,
+            capture_output=True,
+        )
+    print(f"OK: PostgreSQL siap! User='{user}', Port={port}" + (f", DB='{dbname}'" if dbname else ""), flush=True)
+    return 0
+
+
+def setup_redis(password, port):
+    if not valid_port(port):
+        print("ERROR: Port tidak valid.", flush=True)
+        return 1
+    if password and any(c in password for c in "\r\n\t \"'\\"):
+        print("ERROR: Password Redis tidak boleh mengandung spasi, tanda kutip, atau baris baru.", flush=True)
+        return 1
+    conf = "/etc/redis/classdos-devhub.conf"
+    lines = [f"port {port}", "bind 127.0.0.1 ::1"]
+    if password:
+        lines.append(f'requirepass "{password}"')
+    with open(conf, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(conf, 0o640)
+    main_conf = "/etc/redis/redis.conf"
+    if os.path.isfile(main_conf):
+        txt = open(main_conf).read()
+        if f"include {conf}" not in txt:
+            with open(main_conf, "a") as f:
+                f.write(f"\ninclude {conf}\n")
+    rc = run_stream(["/usr/bin/systemctl", "restart", "redis-server"])
+    if rc == 0:
+        print(f"OK: Redis siap di port {port}" + (" (dengan password)" if password else " (tanpa password)"), flush=True)
+    return rc
+
+
+def setup_apache(port, docroot):
+    if not valid_port(port) or not valid_docroot(docroot):
+        print("ERROR: Port atau path DocumentRoot tidak valid.", flush=True)
+        return 1
+    os.makedirs(docroot, exist_ok=True)
+    with open("/etc/apache2/ports.conf", "w") as f:
+        f.write(f"Listen {port}\n")
+    vhost = f"""<VirtualHost *:{port}>
+    ServerAdmin webmaster@localhost
+    DocumentRoot "{docroot}"
+    <Directory "{docroot}">
+        Options Indexes FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+    ErrorLog ${{APACHE_LOG_DIR}}/error.log
+    CustomLog ${{APACHE_LOG_DIR}}/access.log combined
+</VirtualHost>
+"""
+    with open("/etc/apache2/sites-available/000-default.conf", "w") as f:
+        f.write(vhost)
+    rc = run_stream(["/usr/sbin/apache2ctl", "configtest"])
+    if rc != 0:
+        return rc
+    rc = run_stream(["/usr/bin/systemctl", "restart", "apache2"])
+    if rc == 0:
+        print(f"OK: Apache2 aktif di http://localhost:{port} -> {docroot}", flush=True)
+    return rc
+
+
+def setup_nginx(port, docroot):
+    if not valid_port(port) or not valid_docroot(docroot):
+        print("ERROR: Port atau path DocumentRoot tidak valid.", flush=True)
+        return 1
+    os.makedirs(docroot, exist_ok=True)
+    site = f"""server {{
+    listen {port} default_server;
+    listen [::]:{port} default_server;
+    root "{docroot}";
+    index index.php index.html index.htm;
+    server_name _;
+    location / {{
+        try_files $uri $uri/ =404;
+    }}
+}}
+"""
+    with open("/etc/nginx/sites-available/default", "w") as f:
+        f.write(site)
+    rc = run_stream(["/usr/sbin/nginx", "-t"])
+    if rc != 0:
+        return rc
+    run_stream(["/usr/bin/systemctl", "enable", "--now", "nginx"])
+    rc = run_stream(["/usr/bin/systemctl", "restart", "nginx"])
+    if rc == 0:
+        print(f"OK: Nginx aktif di http://localhost:{port} -> {docroot}", flush=True)
+    return rc
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: classdos-devhub-helper <action> [args...]")
+        return 1
+    act = sys.argv[1]
+    if act == "service" and len(sys.argv) == 4:
+        return cmd_service(sys.argv[2], sys.argv[3])
+    elif act == "autostart" and len(sys.argv) == 4:
+        return cmd_autostart(sys.argv[2], sys.argv[3])
+    elif act == "webstack" and len(sys.argv) == 3:
+        return cmd_webstack(sys.argv[2])
+    elif act == "install" and len(sys.argv) == 3:
+        return cmd_install(sys.argv[2])
+    elif act == "uninstall" and len(sys.argv) == 3:
+        return cmd_uninstall(sys.argv[2])
+    elif act == "install-version" and len(sys.argv) == 4:
+        return cmd_install_version(sys.argv[2], sys.argv[3])
+    elif act == "switch-version" and len(sys.argv) == 4:
+        t, v = sys.argv[2], sys.argv[3]
+        if t == "php": return switch_php(v)
+        if t == "node": return switch_node(v)
+        if t == "java": return switch_java(v)
+        if t == "python": return switch_python(v)
+        if t == "go": return switch_go(v)
+    elif act == "uninstall-version" and len(sys.argv) == 4:
+        return cmd_uninstall_version(sys.argv[2], sys.argv[3])
+    elif act == "setup-mariadb" and len(sys.argv) in (5, 6):
+        return setup_mariadb(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) == 6 else "")
+    elif act == "setup-postgres" and len(sys.argv) in (5, 6):
+        return setup_postgres(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) == 6 else "")
+    elif act == "setup-redis" and len(sys.argv) == 4:
+        return setup_redis(sys.argv[2], sys.argv[3])
+    elif act == "setup-apache" and len(sys.argv) == 4:
+        return setup_apache(sys.argv[2], sys.argv[3])
+    elif act == "setup-nginx" and len(sys.argv) == 4:
+        return setup_nginx(sys.argv[2], sys.argv[3])
+    print("ERROR: Argumen tidak valid.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

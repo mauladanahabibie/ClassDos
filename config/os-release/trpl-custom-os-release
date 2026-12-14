@@ -1,0 +1,5 @@
+OS_NAME=Class DOS
+OS_ID=class-dos
+OS_VERSION=1.0.0
+BUILD_CHANNEL=release
+BUILD_ID=class-dos-1.0.0-rc1

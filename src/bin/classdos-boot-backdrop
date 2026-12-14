@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""
+Seamless Class DOS boot transition curtain.
+Displays the exact resolution-matched mountain wallpaper on top of the
+initializing desktop (non-focusable, click-through) while KWin compositing,
+PlasmaShell desktop/panel, and Latte Dock finish their initial geometry and
+texture upload underneath — eliminating unpainted black flashes and panel/dock
+layout pop-in jitter — then smoothly dissolves (opacity 1.0 -> 0.0) to reveal
+the fully settled desktop in one clean fade-in.
+"""
+import os
+import subprocess
+import sys
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QPixmap
+from PyQt5.QtWidgets import QApplication, QLabel
+
+CANDIDATES = [
+    "/usr/share/wallpapers/ClassDOS/contents/images/1920x1080.jpg",
+    "/usr/share/class-dos/boot-wallpaper-1280x800.png",
+]
+
+
+def is_service_ready(service, path):
+    try:
+        r = subprocess.run(
+            ["qdbus", service, path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=0.25,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def main():
+    app = QApplication(sys.argv)
+    screen = app.primaryScreen()
+    geo = screen.geometry() if screen else None
+
+    img_path = None
+    if geo:
+        exact = f"/usr/share/wallpapers/ClassDOS/contents/images/{geo.width()}x{geo.height()}.jpg"
+        if os.path.isfile(exact):
+            img_path = exact
+    if not img_path:
+        for c in CANDIDATES:
+            if os.path.isfile(c):
+                img_path = c
+                break
+    if not img_path:
+        return 0
+
+    w = QLabel()
+    # Stay on top cleanly without stealing focus or blocking input;
+    # SplashScreen/Bypass-free Tool + StaysOnTopHint lets KWin composite opacity smoothly.
+    w.setWindowFlags(
+        Qt.FramelessWindowHint
+        | Qt.WindowStaysOnTopHint
+        | Qt.Tool
+        | Qt.WindowDoesNotAcceptFocus
+        | Qt.WindowTransparentForInput
+    )
+    w.setAttribute(Qt.WA_ShowWithoutActivating, True)
+
+    pm = QPixmap(img_path)
+    if geo:
+        w.setGeometry(geo)
+        if pm.size() != geo.size():
+            pm = pm.scaled(geo.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    w.setPixmap(pm)
+    w.setAlignment(Qt.AlignCenter)
+    w.setWindowOpacity(1.0)
+    w.show()
+    w.raise_()
+
+    state = {
+        "total_ticks": 0,
+        "plasma_ready_ticks": 0,
+        "latte_ready": False,
+        "fading": False,
+        "opacity": 1.0,
+    }
+
+    fade_timer = QTimer()
+
+    def step_fade():
+        state["opacity"] -= 0.10
+        if state["opacity"] <= 0.02:
+            fade_timer.stop()
+            w.hide()
+            app.quit()
+            return
+        w.setWindowOpacity(state["opacity"])
+
+    fade_timer.timeout.connect(step_fade)
+
+    def start_fade():
+        if not state["fading"]:
+            state["fading"] = True
+            poll_timer.stop()
+            fade_timer.start(22)  # ~220ms smooth 45fps dissolve
+
+    def poll_ready():
+        state["total_ticks"] += 1
+        # Hard failsafe: never hold longer than 5.0s (50 * 100ms)
+        if state["total_ticks"] >= 50:
+            start_fade()
+            return
+
+        if state["plasma_ready_ticks"] == 0:
+            if is_service_ready("org.kde.plasmashell", "/PlasmaShell"):
+                state["plasma_ready_ticks"] = 1
+            return
+
+        state["plasma_ready_ticks"] += 1
+        if not state["latte_ready"]:
+            state["latte_ready"] = is_service_ready("org.kde.lattedock", "/Latte")
+
+        # Dissolve once PlasmaShell has settled >= 700ms AND Latte Dock is up
+        # (or after 1.6s post-PlasmaShell even if Latte is not used)
+        if (state["latte_ready"] and state["plasma_ready_ticks"] >= 7) or state["plasma_ready_ticks"] >= 16:
+            start_fade()
+
+    poll_timer = QTimer()
+    poll_timer.timeout.connect(poll_ready)
+    poll_timer.start(100)
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

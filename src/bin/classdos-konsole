@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+if [[ "$#" -gt 0 ]]; then
+  exec /usr/bin/konsole "$@"
+fi
+exec /usr/bin/konsole --hide-menubar --show-tabbar --profile "Class DOS" --workdir "$HOME"

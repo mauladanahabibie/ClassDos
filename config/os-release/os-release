@@ -1,0 +1,13 @@
+PRETTY_NAME="Class DOS 1.0.0 (Ijen)"
+NAME="Class DOS"
+VERSION_ID="1.0.0"
+VERSION="1.0.0 (Ijen)"
+VERSION_CODENAME=ijen
+ID=classdos
+ID_LIKE="ubuntu debian"
+HOME_URL="https://classdos.local/"
+SUPPORT_URL="https://classdos.local/"
+BUG_REPORT_URL="https://classdos.local/"
+PRIVACY_POLICY_URL="https://classdos.local/"
+UBUNTU_CODENAME=noble
+LOGO=class-dos

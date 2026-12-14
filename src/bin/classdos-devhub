@@ -1,0 +1,2085 @@
+#!/usr/bin/env python3
+"""
+Class DOS DevHub — Local Development Environment Manager.
+Grouped status sections (Layanan Berjalan, Terpasang, Tersedia untuk Diinstal),
+multi-version runtime manager (PHP 7.4-8.4, Node 18-24, Java 8-21, Go 1.22-1.24,
+Python 3.11-3.13), 1-click install, quick DB/Web setup, and Settings.
+"""
+import datetime
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from PyQt5.QtCore import QSize, Qt, QProcess, QTimer, QThread, pyqtSignal
+from PyQt5.QtGui import QFont, QIcon, QPixmap, QTransform
+from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+from PyQt5.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QSystemTrayIcon,
+    QMenu,
+    QAction,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+HELPER = "/usr/local/libexec/classdos-devhub-helper"
+
+# Crisp 36x36 vector brand marks for all 15 modules
+BRAND_SVGS = {
+    "node": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <polygon points="18,3 31,10.5 31,25.5 18,33 5,25.5 5,10.5" fill="#1A2C1E" stroke="#5FA04E" stroke-width="2.2" stroke-linejoin="round"/>
+        <text x="18" y="22.5" text-anchor="middle" fill="#74C960" font-family="IBM Plex Sans, sans-serif" font-size="11.5" font-weight="700">JS</text>
+    </svg>""",
+    "php": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <ellipse cx="18" cy="18" rx="15" ry="9.5" fill="#777BB3"/>
+        <ellipse cx="18" cy="18" rx="13.2" ry="7.8" fill="none" stroke="#B0B4E0" stroke-width="1"/>
+        <text x="18" y="21.5" text-anchor="middle" fill="#131624" font-family="IBM Plex Sans, sans-serif" font-size="10.5" font-weight="800" font-style="italic">php</text>
+    </svg>""",
+    "composer": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="14" fill="#2A221D" stroke="#B68A5D" stroke-width="1.8"/>
+        <path d="M12 24.5c0-4 2.5-6.5 6-6.5s6 2.5 6 6.5" fill="#D4A373"/>
+        <circle cx="18" cy="13.5" r="3.6" fill="#F0CCA4"/>
+        <path d="M9.5 12l4 3M26.5 12l-4 3" stroke="#F0CCA4" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>""",
+    "python": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <path d="M18 5c-5.5 0-5.2 2.4-5.2 2.4v2.8h5.4v.9H11c-2.8 0-5 1.8-5 5.4s1.9 5.4 4.7 5.4h2.2v-2.6c0-2.5 2-4.6 4.7-4.6h5.5c2.2 0 4-1.8 4-4V9.2C27.1 6.7 24.4 5 18 5zm-2.8 2.3a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z" fill="#3776AB"/>
+        <path d="M18 31c5.5 0 5.2-2.4 5.2-2.4v-2.8h-5.4v-.9H25c2.8 0 5-1.8 5-5.4s-1.9-5.4-4.7-5.4h-2.2v2.6c0 2.5-2 4.6-4.7 4.6h-5.5c-2.2 0-4 1.8-4 4v1.5c0 2.5 2.7 4.2 9.1 4.2zm2.8-2.3a1.2 1.2 0 1 1 0-2.4 1.2 1.2 0 0 1 0 2.4z" fill="#FFD343"/>
+    </svg>""",
+    "go": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <circle cx="18" cy="19" r="11" fill="#00ACD7"/>
+        <circle cx="10.5" cy="11.5" r="3.2" fill="#00ACD7"/>
+        <circle cx="25.5" cy="11.5" r="3.2" fill="#00ACD7"/>
+        <circle cx="14.2" cy="17.2" r="3" fill="#FFFFFF"/>
+        <circle cx="21.8" cy="17.2" r="3" fill="#FFFFFF"/>
+        <circle cx="14.8" cy="17.2" r="1.4" fill="#131622"/>
+        <circle cx="22.4" cy="17.2" r="1.4" fill="#131622"/>
+        <ellipse cx="18" cy="21.8" rx="3.2" ry="1.8" fill="#E8D5B7"/>
+        <rect x="16.8" y="23.2" width="2.4" height="2.4" rx="0.6" fill="#FFFFFF"/>
+    </svg>""",
+    "java": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <path d="M15.5 6.5c2.5 2-2.5 4.2 0 6.8M20.5 5.5c2.2 1.8-2 3.8.2 6" fill="none" stroke="#EA7E1B" stroke-width="1.9" stroke-linecap="round"/>
+        <path d="M10 15.5h13v5.5a5.5 5.5 0 0 1-5.5 5.5h-2A5.5 5.5 0 0 1 10 21v-5.5z" fill="none" stroke="#5B92B8" stroke-width="2.1"/>
+        <path d="M23 17h2.5a2.3 2.3 0 0 1 0 4.6H23" fill="none" stroke="#5B92B8" stroke-width="2.1"/>
+        <path d="M8 29.5c4 1.6 15 1.6 19 0" fill="none" stroke="#EA7E1B" stroke-width="2.1" stroke-linecap="round"/>
+    </svg>""",
+    "mariadb": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <ellipse cx="18" cy="10" rx="10" ry="3.8" fill="#163540" stroke="#2DB5D4" stroke-width="2"/>
+        <path d="M8 10v16c0 2.1 4.5 3.8 10 3.8s10-1.7 10-3.8V10" fill="none" stroke="#2DB5D4" stroke-width="2"/>
+        <path d="M8 18c0 2.1 4.5 3.8 10 3.8s10-1.7 10-3.8" fill="none" stroke="#2DB5D4" stroke-width="1.6"/>
+    </svg>""",
+    "postgresql": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="13.5" fill="#172A40" stroke="#4D88C4" stroke-width="2"/>
+        <path d="M12 22v-7.5c0-3 2.5-5 6-5s6 2 6 5c0 2.2-1.2 3.8-2.8 4.4V25c0 1.4-1 2.2-2.2 2.2" fill="none" stroke="#7EB8F0" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="15.5" cy="14.5" r="1.2" fill="#7EB8F0"/>
+        <circle cx="20.5" cy="14.5" r="1.2" fill="#7EB8F0"/>
+    </svg>""",
+    "redis": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <polygon points="18,6 30,12 18,18 6,12" fill="#DC382D"/>
+        <polyline points="6,17.5 18,23.5 30,17.5" fill="none" stroke="#EF4444" stroke-width="2.2" stroke-linejoin="round"/>
+        <polyline points="6,23 18,29 30,23" fill="none" stroke="#B91C1C" stroke-width="2.2" stroke-linejoin="round"/>
+    </svg>""",
+    "apache2": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <path d="M25.5 6C17 9 11 17 9 30c3-4 7-7 12-9 4-2 7-7 4.5-15z" fill="#351924" stroke="#E85365" stroke-width="2.1" stroke-linejoin="round"/>
+        <path d="M11 28L23 11" stroke="#F59E0B" stroke-width="1.9" stroke-linecap="round"/>
+    </svg>""",
+    "nginx": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <polygon points="18,4 30,11 30,25 18,32 6,25 6,11" fill="#132B1E" stroke="#16A34A" stroke-width="2.1" stroke-linejoin="round"/>
+        <path d="M13 24V12l10 12V12" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>""",
+    "docker": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <rect x="9" y="13" width="4" height="3.5" rx="0.6" fill="#2496ED"/>
+        <rect x="14" y="13" width="4" height="3.5" rx="0.6" fill="#2496ED"/>
+        <rect x="19" y="13" width="4" height="3.5" rx="0.6" fill="#2496ED"/>
+        <rect x="14" y="8.5" width="4" height="3.5" rx="0.6" fill="#38BDF8"/>
+        <path d="M5 18.5h22c1.5 0 3-.6 4-1.8-.3 5.5-4.3 10.3-12 10.3-7.8 0-13.5-3.4-14-8.5z" fill="#2496ED"/>
+        <circle cx="11" cy="22" r="1" fill="#15171E"/>
+    </svg>""",
+    "php-ext": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <path d="M18 5l11 6v14l-11 6-11-6V11l11-6z" fill="#1E2038" stroke="#818CF8" stroke-width="2" stroke-linejoin="round"/>
+        <polyline points="7,11 18,17 29,11" fill="none" stroke="#818CF8" stroke-width="1.8"/>
+        <line x1="18" y1="17" x2="18" y2="31" stroke="#818CF8" stroke-width="1.8"/>
+    </svg>""",
+    "gh": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="13" fill="#1E222E" stroke="#CBD5E1" stroke-width="2"/>
+        <polyline points="12,15 16,19 12,23" fill="none" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="18" y1="23" x2="24" y2="23" stroke="#E2E8F0" stroke-width="2" stroke-linecap="round"/>
+    </svg>""",
+    "adminer": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+        <circle cx="18" cy="18" r="12" fill="#15283B" stroke="#38BDF8" stroke-width="2"/>
+        <line x1="6" y1="18" x2="30" y2="18" stroke="#38BDF8" stroke-width="1.6"/>
+        <path d="M18 6a16 16 0 0 1 0 24M18 6a16 16 0 0 0 0 24" fill="none" stroke="#38BDF8" stroke-width="1.6"/>
+    </svg>""",
+}
+
+UI_SVGS = {
+    "cat_all": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg>',
+    "cat_runtime": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 2 4 11 10 11 9 18 16 9 10 9 11 2"/></svg>',
+    "cat_db": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7"><ellipse cx="10" cy="5" rx="6.5" ry="2.5"/><path d="M3.5 5v10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5V5"/><path d="M3.5 10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5"/></svg>',
+    "cat_web": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7"><circle cx="10" cy="10" r="7.2"/><line x1="2.8" y1="10" x2="17.2" y2="10"/><path d="M10 2.8a11 11 0 0 1 0 14.4M10 2.8a11 11 0 0 0 0 14.4"/></svg>',
+    "cat_tools": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2.5L17 6.5v7L10 17.5 3 13.5v-7L10 2.5z"/><polyline points="3.3 6.7 10 10.5 16.7 6.7"/><line x1="10" y1="17.5" x2="10" y2="10.5"/></svg>',
+    "cat_settings": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
+    "term": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 9 10 4 6"/><line x1="11" y1="15" x2="16" y2="15"/></svg>',
+    "download": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v10"/><polyline points="6 9 10 13 14 9"/><path d="M4 16h12"/></svg>',
+    "play": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="{c}"><polygon points="6,4 16,10 6,16"/></svg>',
+    "stop": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="{c}"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>',
+    "sliders": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round"><line x1="4" y1="6" x2="16" y2="6"/><circle cx="8" cy="6" r="1.8" fill="#1F222C"/><line x1="4" y1="14" x2="16" y2="14"/><circle cx="13" cy="14" r="1.8" fill="#1F222C"/></svg>',
+    "versions": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="10 3 17 7 10 11 3 7 10 3"/><polyline points="3 11 10 15 17 11"/><polyline points="3 14.5 10 18 17 14.5"/></svg>',
+    "restart": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9"/><polyline points="15.5 3.8 15.5 7.2 12.1 7.2"/></svg>',
+    "ext": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h5v5"/><line x1="10" y1="10" x2="16" y2="4"/><path d="M14 11v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/></svg>',
+    "folder": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.7" stroke-linejoin="round"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h3.6l1.7 2H15.5A1.5 1.5 0 0 1 17 7.5v7A1.5 1.5 0 0 1 15.5 16h-11A1.5 1.5 0 0 1 3 14.5v-9z"/></svg>',
+    "search": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="5.5"/><line x1="13.5" y1="13.5" x2="17" y2="17"/></svg>',
+    "check": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4.2 10.5 8.2 14.5 16 6.2"/></svg>',
+    "dot": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="4.5" fill="{c}"/></svg>',
+    "spinner": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="2.2" stroke-linecap="round"><path d="M10 3a7 7 0 1 1-7 7"/></svg>',
+    "alert": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.2"/><line x1="10" y1="6.5" x2="10" y2="10.8"/><circle cx="10" cy="13.8" r="0.8" fill="{c}"/></svg>',
+    "trash": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 6 16 6"/><path d="M7 6V4.5A1 1 0 0 1 8 3.5h4a1 1 0 0 1 1 1V6"/><path d="M5.5 6l.8 9.5a1.2 1.2 0 0 0 1.2 1.1h5a1.2 1.2 0 0 0 1.2-1.1L14.5 6"/></svg>',
+}
+
+MULTI_VERSIONS = {
+    "php": {
+        "title": "PHP (CLI & Modul Apache2)",
+        "versions": [
+            ("8.4", "PHP 8.4 — Terbaru (PPA ondrej/php)"),
+            ("8.3", "PHP 8.3 — Bawaan Class DOS / Ubuntu 24.04"),
+            ("8.2", "PHP 8.2 — Stabil (Laravel 10/11)"),
+            ("8.1", "PHP 8.1 — Kompatibel proyek lama"),
+            ("8.0", "PHP 8.0 — Legacy modern"),
+            ("7.4", "PHP 7.4 — Legacy CodeIgniter 3 / WordPress lama"),
+        ],
+        "switchable": True,
+    },
+    "node": {
+        "title": "Node.js & npm (NodeSource)",
+        "versions": [
+            ("24", "Node.js 24.x — Current"),
+            ("22", "Node.js 22.x — Active LTS"),
+            ("20", "Node.js 20.x — Maintenance LTS (Bawaan)"),
+            ("18", "Node.js 18.x — Legacy LTS"),
+        ],
+        "switchable": True,
+    },
+    "java": {
+        "title": "OpenJDK (Java Development Kit)",
+        "versions": [
+            ("21", "OpenJDK 21 — LTS Terbaru"),
+            ("17", "OpenJDK 17 — LTS (Spring Boot 3 / Android)"),
+            ("11", "OpenJDK 11 — LTS Klasik"),
+            ("8", "OpenJDK 8 — Legacy"),
+        ],
+        "switchable": True,
+    },
+    "go": {
+        "title": "Go (Golang Official)",
+        "versions": [
+            ("1.24", "Go 1.24.1 — Terbaru"),
+            ("1.23", "Go 1.23.6 — Stabil"),
+            ("1.22", "Go 1.22.12 — LTS Kompatibel"),
+        ],
+        "switchable": True,
+    },
+    "python": {
+        "title": "Python 3 (Side-by-Side)",
+        "versions": [
+            ("3.13", "Python 3.13 — Terbaru (deadsnakes PPA)"),
+            ("3.12", "Python 3.12 + pip & venv — Bawaan Ubuntu 24.04"),
+            ("3.11", "Python 3.11 — Kompatibel ML/AI (deadsnakes PPA)"),
+        ],
+        "switchable": True,
+    },
+}
+
+MODULES = [
+    # --- Services ---
+    {
+        "id": "apache2",
+        "name": "Apache2",
+        "category": "Server Web",
+        "desc": "Web server lokal untuk PHP & proyek web",
+        "bin": "apache2",
+        "ver_cmd": ["apache2", "-v"],
+        "install_id": None,
+        "service": "apache2",
+        "setup": "apache",
+        "default_port": "80",
+        "web_url": True,
+    },
+    {
+        "id": "mariadb",
+        "name": "MariaDB",
+        "category": "Database & Cache",
+        "desc": "Database SQL kompatibel MySQL (user, password, port)",
+        "bin": "mariadb",
+        "ver_cmd": ["mariadb", "--version"],
+        "install_id": None,
+        "service": "mariadb",
+        "setup": "mariadb",
+        "default_port": "3306",
+    },
+    {
+        "id": "nginx",
+        "name": "Nginx",
+        "category": "Server Web",
+        "desc": "Web server & reverse proxy ringan (port 8080)",
+        "bin": "nginx",
+        "ver_cmd": ["nginx", "-v"],
+        "install_id": "nginx",
+        "service": "nginx",
+        "setup": "nginx",
+        "default_port": "8080",
+        "web_url": True,
+    },
+    {
+        "id": "postgresql",
+        "name": "PostgreSQL",
+        "category": "Database & Cache",
+        "desc": "Database relasional modern + setup role & port",
+        "bin": "psql",
+        "ver_cmd": ["psql", "--version"],
+        "install_id": "postgresql",
+        "service": "postgresql",
+        "setup": "postgres",
+        "default_port": "5432",
+    },
+    {
+        "id": "redis",
+        "name": "Redis",
+        "category": "Database & Cache",
+        "desc": "In-memory cache & message broker",
+        "bin": "redis-server",
+        "ver_cmd": ["redis-server", "--version"],
+        "install_id": "redis",
+        "service": "redis-server",
+        "setup": "redis",
+        "default_port": "6379",
+    },
+    {
+        "id": "docker",
+        "name": "Docker & Compose",
+        "category": "Container & Tools",
+        "desc": "Container engine + Docker Compose v2",
+        "bin": "docker",
+        "ver_cmd": ["docker", "--version"],
+        "install_id": "docker",
+        "service": "docker",
+        "setup": None,
+    },
+    # --- Runtimes ---
+    {
+        "id": "node",
+        "name": "Node.js & npm",
+        "category": "Runtime",
+        "desc": "Runtime JavaScript (multi-versi 18 / 20 / 22 / 24)",
+        "bin": "node",
+        "ver_cmd": ["node", "-v"],
+        "install_id": None,
+        "service": None,
+        "setup": None,
+        "multi_ver": "node",
+    },
+    {
+        "id": "php",
+        "name": "PHP",
+        "category": "Runtime",
+        "desc": "PHP CLI & Apache2 (multi-versi 7.4 sampai 8.4)",
+        "bin": "php",
+        "ver_cmd": ["php", "-r", "echo PHP_VERSION;"],
+        "install_id": None,
+        "service": None,
+        "setup": None,
+        "multi_ver": "php",
+    },
+    {
+        "id": "composer",
+        "name": "Composer",
+        "category": "Runtime",
+        "desc": "PHP Dependency Manager untuk Laravel & Symfony",
+        "bin": "composer",
+        "ver_cmd": ["composer", "--version"],
+        "install_id": "composer",
+        "service": None,
+        "setup": None,
+    },
+    {
+        "id": "python",
+        "name": "Python 3 & pip",
+        "category": "Runtime",
+        "desc": "Python runtime & venv (multi-versi 3.11 / 3.12 / 3.13)",
+        "bin": "pip3",
+        "ver_cmd": ["python3", "--version"],
+        "install_id": "pip",
+        "service": None,
+        "setup": None,
+        "builtin_bin": "python3",
+        "multi_ver": "python",
+    },
+    {
+        "id": "go",
+        "name": "Go (Golang)",
+        "category": "Runtime",
+        "desc": "Compiler Go performa tinggi (versi 1.22 / 1.23 / 1.24)",
+        "bin": "go",
+        "ver_cmd": ["go", "version"],
+        "install_id": "go",
+        "service": None,
+        "setup": None,
+        "multi_ver": "go",
+    },
+    {
+        "id": "java",
+        "name": "OpenJDK",
+        "category": "Runtime",
+        "desc": "Java Development Kit LTS (versi 8 / 11 / 17 / 21)",
+        "bin": "javac",
+        "ver_cmd": ["java", "-version"],
+        "install_id": "java",
+        "service": None,
+        "setup": None,
+        "multi_ver": "java",
+    },
+    # --- Tools ---
+    {
+        "id": "php-ext",
+        "name": "Ekstensi PHP Web",
+        "category": "Container & Tools",
+        "desc": "php-mysql, curl, mbstring, xml, zip, gd, sqlite3",
+        "bin": None,
+        "check_dpkg": "php-mbstring",
+        "ver_cmd": None,
+        "install_id": "php-ext",
+        "service": None,
+        "setup": None,
+    },
+    {
+        "id": "gh",
+        "name": "GitHub CLI (gh)",
+        "category": "Container & Tools",
+        "desc": "Kelola repo, Pull Request & Issues dari terminal",
+        "bin": "gh",
+        "ver_cmd": ["gh", "--version"],
+        "install_id": "gh",
+        "service": None,
+        "setup": None,
+    },
+    {
+        "id": "adminer",
+        "name": "Adminer Web DB",
+        "category": "Container & Tools",
+        "desc": "Manajer database web ringan di localhost/adminer",
+        "bin": None,
+        "check_dpkg": "adminer",
+        "ver_cmd": None,
+        "install_id": "adminer",
+        "service": None,
+        "setup": None,
+        "custom_url": "http://localhost/adminer",
+    },
+]
+
+CATEGORIES = [
+    ("Semua Modul", "cat_all"),
+    ("Runtime", "cat_runtime"),
+    ("Database & Cache", "cat_db"),
+    ("Server Web", "cat_web"),
+    ("Container & Tools", "cat_tools"),
+    ("Pengaturan", "cat_settings"),
+]
+
+
+def svg_pixmap(svg_str, size=34):
+    sized = re.sub(r"<svg\b", f'<svg width="{size}" height="{size}"', svg_str.strip(), count=1)
+    pm = QPixmap()
+    pm.loadFromData(sized.encode("utf-8"), "SVG")
+    if not pm.isNull() and (pm.width() != size or pm.height() != size):
+        pm = pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return pm
+
+
+def ui_icon(key, color="#C8CDD8", size=14):
+    return QIcon(svg_pixmap(UI_SVGS[key].format(c=color), size=size))
+
+
+def default_db_user():
+    u = os.environ.get("USER", "dev")
+    u = re.sub(r"[^a-zA-Z0-9_]", "_", u)
+    return u[:32] or "dev"
+
+
+def detect_installed_versions(tool):
+    """Returns (installed_set, active_ver_str) including side-by-side versions."""
+    installed = set()
+    active = ""
+    vbase = "/usr/local/lib/classdos-versions"
+    if tool == "php":
+        for v in ("7.4", "8.0", "8.1", "8.2", "8.3", "8.4"):
+            if os.path.exists(f"/usr/bin/php{v}"):
+                installed.add(v)
+        try:
+            r = subprocess.run(["php", "-v"], capture_output=True, text=True, timeout=2)
+            m = re.search(r"PHP\s+(\d+\.\d+)", r.stdout)
+            if m:
+                active = m.group(1)
+        except Exception:
+            pass
+    elif tool == "node":
+        # Side-by-side versions in /usr/local/lib/classdos-versions/node/<ver>
+        ndir = os.path.join(vbase, "node")
+        if os.path.isdir(ndir):
+            for v in os.listdir(ndir):
+                if os.path.isfile(os.path.join(ndir, v, "bin", "node")):
+                    installed.add(v)
+        # Built-in system /usr/bin/node
+        if os.path.isfile("/usr/bin/node"):
+            try:
+                r = subprocess.run(["/usr/bin/node", "-v"], capture_output=True, text=True, timeout=2)
+                m = re.match(r"v(\d+)\.", r.stdout.strip())
+                if m:
+                    installed.add(m.group(1))
+            except Exception:
+                pass
+        # Active node on PATH
+        try:
+            r = subprocess.run(["node", "-v"], capture_output=True, text=True, timeout=2)
+            m = re.match(r"v(\d+)\.", r.stdout.strip())
+            if m:
+                active = m.group(1)
+                installed.add(active)
+        except Exception:
+            pass
+    elif tool == "java":
+        if os.path.isdir("/usr/lib/jvm"):
+            for dname in os.listdir("/usr/lib/jvm"):
+                m = re.match(r"java-(\d+)-openjdk", dname)
+                if m:
+                    installed.add(m.group(1))
+        try:
+            r = subprocess.run(["java", "-version"], capture_output=True, text=True, timeout=2)
+            out = r.stderr or r.stdout
+            m = re.search(r'version "(?:1\.)?(\d+)', out)
+            if m:
+                active = m.group(1)
+        except Exception:
+            pass
+    elif tool == "go":
+        gdir = os.path.join(vbase, "go")
+        if os.path.isdir(gdir):
+            for v in os.listdir(gdir):
+                if os.path.isfile(os.path.join(gdir, v, "bin", "go")):
+                    installed.add(v)
+        try:
+            r = subprocess.run(["go", "version"], capture_output=True, text=True, timeout=2)
+            m = re.search(r"go(\d+\.\d+)", r.stdout)
+            if m:
+                installed.add(m.group(1))
+                active = m.group(1)
+        except Exception:
+            pass
+    elif tool == "python":
+        for v in ("3.11", "3.12", "3.13"):
+            if shutil.which(f"python{v}"):
+                installed.add(v)
+        if os.path.islink("/usr/local/bin/python"):
+            m = re.search(r"python(\d+\.\d+)", os.readlink("/usr/local/bin/python"))
+            if m:
+                active = m.group(1)
+        if not active and shutil.which("python3.12"):
+            active = "3.12"
+    return installed, active
+
+
+def detect_port(mod_id, default_port):
+    try:
+        if mod_id == "mariadb":
+            p = "/etc/mysql/mariadb.conf.d/60-classdos-devhub.cnf"
+            if os.path.isfile(p):
+                m = re.search(r"port\s*=\s*(\d+)", open(p).read())
+                if m:
+                    return m.group(1)
+        elif mod_id == "apache2":
+            p = "/etc/apache2/ports.conf"
+            if os.path.isfile(p):
+                m = re.search(r"Listen\s+(\d+)", open(p).read())
+                if m:
+                    return m.group(1)
+        elif mod_id == "nginx":
+            p = "/etc/nginx/sites-available/default"
+            if os.path.isfile(p):
+                m = re.search(r"listen\s+(\d+)", open(p).read())
+                if m:
+                    return m.group(1)
+        elif mod_id == "redis":
+            p = "/etc/redis/classdos-devhub.conf"
+            if os.path.isfile(p):
+                m = re.search(r"port\s+(\d+)", open(p).read())
+                if m:
+                    return m.group(1)
+        elif mod_id == "postgresql":
+            if os.path.isdir("/etc/postgresql"):
+                for ver in sorted(os.listdir("/etc/postgresql")):
+                    p = f"/etc/postgresql/{ver}/main/conf.d/60-classdos-devhub.conf"
+                    if os.path.isfile(p):
+                        m = re.search(r"port\s*=\s*(\d+)", open(p).read())
+                        if m:
+                            return m.group(1)
+    except Exception:
+        pass
+    return default_port or ""
+
+
+def detect_docroot(mod_id):
+    try:
+        if mod_id == "apache2" and os.path.isfile("/etc/apache2/sites-available/000-default.conf"):
+            m = re.search(r'DocumentRoot\s+"?([^"\s]+)"?', open("/etc/apache2/sites-available/000-default.conf").read())
+            if m:
+                return m.group(1)
+        if mod_id == "nginx" and os.path.isfile("/etc/nginx/sites-available/default"):
+            m = re.search(r'root\s+"?([^";]+)"?;', open("/etc/nginx/sites-available/default").read())
+            if m:
+                return m.group(1).strip()
+    except Exception:
+        pass
+    return "/var/www/html"
+
+
+def probe_module(mod):
+    installed = False
+    if mod.get("check_dpkg"):
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Status}", mod["check_dpkg"]], capture_output=True, text=True)
+        installed = r.returncode == 0 and "install ok installed" in r.stdout
+    elif mod.get("bin"):
+        installed = shutil.which(mod["bin"]) is not None
+
+    ver_str = ""
+    if installed or (mod.get("builtin_bin") and shutil.which(mod["builtin_bin"])):
+        if mod.get("ver_cmd"):
+            try:
+                r = subprocess.run(mod["ver_cmd"], capture_output=True, text=True, timeout=2)
+                raw = (r.stdout or r.stderr or "").strip().splitlines()
+                if raw:
+                    m_dist = re.search(r"Distrib\s+(\d+\.\d+(?:\.\d+)?)", raw[0])
+                    m = m_dist or re.search(r"v?\d+\.\d+(?:\.\d+)?", raw[0])
+                    ver_str = m.group(1) if m_dist else (m.group(0) if m else raw[0][:24])
+            except Exception:
+                ver_str = "terpasang"
+        else:
+            ver_str = "terpasang"
+        if mod.get("id") == "python" and not installed:
+            ver_str = f"{ver_str} (pip belum ada)"
+
+    running = False
+    if installed and mod.get("service"):
+        r = subprocess.run(["systemctl", "is-active", mod["service"]], capture_output=True, text=True)
+        running = r.stdout.strip() == "active"
+
+    port = detect_port(mod["id"], mod.get("default_port", "")) if mod.get("default_port") else ""
+    return {"installed": installed, "running": running, "version": ver_str, "port": port}
+
+
+
+
+def ui_pixmap(name, color="#C8CDD8", size=14, rotate_deg=0):
+    svg = UI_SVGS.get(name, "").replace("{c}", color)
+    px = svg_pixmap(svg, size=size)
+    if rotate_deg:
+        px = px.transformed(QTransform().rotate(rotate_deg), Qt.SmoothTransformation)
+        if px.width() != size or px.height() != size:
+            x = max(0, (px.width() - size) // 2)
+            y = max(0, (px.height() - size) // 2)
+            px = px.copy(x, y, size, size)
+    return px
+
+
+class IconBadge(QFrame):
+    def __init__(self, icon_key, icon_color, text, bg, fg, border, radius=11, height=24, icon_size=12, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(height)
+        self.setStyleSheet(
+            f"QFrame {{ background-color: {bg}; border: 1px solid {border}; border-radius: {radius}px; }}"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(9, 0, 10, 0)
+        lay.setSpacing(5)
+        self.ico = QLabel()
+        self.ico.setFixedSize(icon_size, icon_size)
+        self.ico.setAlignment(Qt.AlignCenter)
+        self.ico.setStyleSheet("background: transparent; border: none;")
+        self.ico.setPixmap(ui_pixmap(icon_key, icon_color, size=icon_size))
+        lay.addWidget(self.ico)
+
+        self.lbl = QLabel(text)
+        self.lbl.setStyleSheet(f"color: {fg}; font-size: 11px; font-weight: bold; background: transparent; border: none;")
+        lay.addWidget(self.lbl)
+
+    def set_badge(self, icon_key, icon_color, text):
+        self.ico.setPixmap(ui_pixmap(icon_key, icon_color, size=self.ico.width()))
+        self.lbl.setText(text)
+
+
+class ProbeWorker(QThread):
+    done = pyqtSignal(dict)
+
+    def __init__(self, min_ms=380, parent=None):
+        super().__init__(parent)
+        self.min_ms = min_ms
+
+    def run(self):
+        t0 = time.monotonic()
+        result = {}
+        for m in MODULES:
+            result[m["id"]] = probe_module(m)
+        autostart_map = {}
+        for m in MODULES:
+            if m.get("service") and result.get(m["id"], {}).get("installed"):
+                svc_id = m["service"]
+                try:
+                    r = subprocess.run(["systemctl", "is-enabled", svc_id], capture_output=True, text=True, timeout=2)
+                    autostart_map[svc_id] = (r.stdout.strip() == "enabled")
+                except Exception:
+                    autostart_map[svc_id] = False
+        versions_map = {}
+        for key in ("php", "node", "java", "go", "python"):
+            try:
+                versions_map[key] = detect_installed_versions(key)
+            except Exception:
+                versions_map[key] = (set(), "")
+        result["__settings__"] = {"autostart": autostart_map, "versions": versions_map}
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        if elapsed_ms < self.min_ms:
+            time.sleep((self.min_ms - elapsed_ms) / 1000.0)
+        self.done.emit(result)
+
+
+class SkeletonRow(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("QFrame { background-color: #1B1E2A; border: 1px solid #262A3A; border-radius: 8px; }")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(13)
+
+        self.blocks = []
+        ico = QLabel()
+        ico.setFixedSize(36, 36)
+        self.blocks.append((ico, 8))
+        lay.addWidget(ico)
+
+        col = QVBoxLayout()
+        col.setSpacing(7)
+        t_bar = QLabel()
+        t_bar.setFixedSize(148, 13)
+        self.blocks.append((t_bar, 4))
+        s_bar = QLabel()
+        s_bar.setFixedSize(270, 10)
+        self.blocks.append((s_bar, 4))
+        col.addWidget(t_bar)
+        col.addWidget(s_bar)
+        lay.addLayout(col, 1)
+
+        pill = QLabel()
+        pill.setFixedSize(78, 22)
+        self.blocks.append((pill, 11))
+        lay.addWidget(pill, 0, Qt.AlignVCenter)
+
+        b1 = QLabel()
+        b1.setFixedSize(72, 27)
+        self.blocks.append((b1, 5))
+        lay.addWidget(b1, 0, Qt.AlignVCenter)
+
+        b2 = QLabel()
+        b2.setFixedSize(82, 27)
+        self.blocks.append((b2, 5))
+        lay.addWidget(b2, 0, Qt.AlignVCenter)
+
+        self.set_phase(0)
+
+    def set_phase(self, step):
+        palette = ["#232738", "#272C40", "#2C3248", "#303750", "#2C3248", "#272C40"]
+        c = palette[step % len(palette)]
+        for w, r in self.blocks:
+            w.setStyleSheet(f"background-color: {c}; border-radius: {r}px; border: none;")
+
+
+class VersionManagerDialog(QDialog):
+    """Multi-version installer & switcher for PHP, Node.js, OpenJDK, Go, Python."""
+    def __init__(self, tool_key, parent=None):
+        super().__init__(parent)
+        self.tool_key = tool_key
+        self.meta = MULTI_VERSIONS[tool_key]
+        self.chosen_args = None
+        self.chosen_title = ""
+        self.setWindowTitle(f"Kelola Versi - {self.meta['title']}")
+        self.setMinimumWidth(490)
+        self.setStyleSheet("""
+            QDialog { background-color: #1A1C23; color: #ECEEF4; }
+            QLabel { color: #A0A6B8; font-size: 13px; }
+            QPushButton {
+                background-color: #222532; color: #E2E5EE; border: 1px solid #35394A;
+                border-radius: 5px; padding: 6px 12px; font-size: 12px; font-weight: 500;
+            }
+            QPushButton:hover { background-color: #2B2F40; border-color: #4D536B; }
+            QPushButton#primaryBtn {
+                background-color: #5C6BC0; border-color: #6B7AD0; color: #FFFFFF; font-weight: 600;
+            }
+            QPushButton#primaryBtn:hover { background-color: #6877CC; }
+        """)
+
+        installed, active = detect_installed_versions(tool_key)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+
+        hdr = QLabel(f"Multi-Versi · {self.meta['title']}")
+        hdr.setStyleSheet("font-size: 16px; font-weight: 700; color: #F4F5F9;")
+        lay.addWidget(hdr)
+
+        sub = QLabel("Semua versi yang dipasang tetap disimpan berdampingan agar bisa gonta-ganti kapan saja, dan versi tidak aktif dapat dihapus per versi.")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("font-size: 12px; color: #8A90A4;")
+        lay.addWidget(sub)
+
+        for ver, label in self.meta["versions"]:
+            row = QFrame()
+            row.setStyleSheet("QFrame { background-color: #1F222D; border: 1px solid #2C3040; border-radius: 7px; }")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(12, 10, 12, 10)
+            rl.setSpacing(10)
+
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            t = QLabel(label)
+            t.setStyleSheet("font-size: 13px; font-weight: 600; color: #F1F3F8; border: none;")
+            col.addWidget(t)
+
+            st_row = QHBoxLayout()
+            st_row.setContentsMargins(0, 0, 0, 0)
+            st_row.setSpacing(5)
+            st_ico = QLabel()
+            st_ico.setFixedSize(12, 12)
+            st_ico.setStyleSheet("background: transparent; border: none;")
+            if ver == active:
+                st_ico.setPixmap(ui_pixmap("check", "#34D399", 12))
+                st = QLabel("Sedang aktif dipakai")
+                st.setStyleSheet("font-size: 11px; color: #34D399; border: none;")
+            elif ver in installed:
+                st_ico.setPixmap(ui_pixmap("dot", "#93C5FD", 10))
+                st = QLabel("Sudah terpasang di sistem")
+                st.setStyleSheet("font-size: 11px; color: #93C5FD; border: none;")
+            else:
+                st_ico.setPixmap(ui_pixmap("download", "#7E8599", 11))
+                st = QLabel("Tersedia untuk diunduh (1-klik)")
+                st.setStyleSheet("font-size: 11px; color: #7E8599; border: none;")
+            st_row.addWidget(st_ico)
+            st_row.addWidget(st, 1)
+            col.addLayout(st_row)
+            rl.addLayout(col, 1)
+
+            if ver == active:
+                b = QPushButton("Aktif")
+                b.setEnabled(False)
+                rl.addWidget(b)
+            elif ver in installed and self.meta["switchable"]:
+                b = QPushButton("Aktifkan")
+                b.setObjectName("primaryBtn")
+                b.clicked.connect(lambda _=False, v=ver: self._pick(["switch-version", tool_key, v], f"Mengaktifkan {tool_key.upper()} {v}..."))
+                rl.addWidget(b)
+
+                # Allow per-version uninstall for non-active, non-OS-core versions
+                can_rm = True
+                if tool_key == "python" and ver == "3.12":
+                    can_rm = False
+                if tool_key == "node" and len(installed) <= 1:
+                    can_rm = False
+                if tool_key == "go" and not os.path.isdir(f"/usr/local/lib/classdos-versions/go/{ver}"):
+                    can_rm = False
+                if can_rm:
+                    b_rm = QPushButton()
+                    b_rm.setIcon(ui_icon("trash", "#E598A8", 13))
+                    b_rm.setToolTip(f"Hapus {tool_key.upper()} {ver}")
+                    b_rm.setFixedWidth(32)
+                    b_rm.setStyleSheet(
+                        "QPushButton { background-color: #251B22; border: 1px solid #452935; border-radius: 5px; padding: 5px; } "
+                        "QPushButton:hover { background-color: #3C222D; border-color: #6B3548; }"
+                    )
+                    b_rm.clicked.connect(lambda _=False, v=ver: self._confirm_rm(tool_key, v))
+                    rl.addWidget(b_rm)
+            else:
+                b_txt = "Pasang && Aktifkan" if self.meta["switchable"] else "Install Versi Ini"
+                b = QPushButton(b_txt)
+                b.setObjectName("primaryBtn")
+                b.clicked.connect(lambda _=False, v=ver: self._pick(["install-version", tool_key, v], f"Memasang {tool_key.upper()} {v}..."))
+                rl.addWidget(b)
+
+            lay.addWidget(row)
+
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        b_close = QPushButton("Tutup")
+        b_close.clicked.connect(self.reject)
+        foot.addWidget(b_close)
+        lay.addLayout(foot)
+
+    def _pick(self, args, title):
+        self.chosen_args = args
+        self.chosen_title = title
+        self.accept()
+
+    def _confirm_rm(self, tool_key, ver):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"Hapus {tool_key.upper()} {ver}")
+        box.setText(f"Hapus {tool_key.upper()} versi {ver}?")
+        box.setInformativeText("Versi lain yang terpasang tetap aman dan tidak terpengaruh.")
+        btn_yes = box.addButton("Hapus Versi", QMessageBox.DestructiveRole)
+        btn_no = box.addButton("Batal", QMessageBox.RejectRole)
+        box.setDefaultButton(btn_no)
+        box.exec_()
+        if box.clickedButton() == btn_yes:
+            self._pick(["uninstall-version", tool_key, ver], f"Menghapus {tool_key.upper()} {ver}...")
+
+
+class QuickSetupDialog(QDialog):
+    def __init__(self, mod, current_port, parent=None):
+        super().__init__(parent)
+        self.mod = mod
+        self.setup_type = mod["setup"]
+        self.setWindowTitle(f"Konfigurasi {mod['name']}")
+        self.setMinimumWidth(460)
+        self.setStyleSheet("""
+            QDialog { background-color: #1A1C23; color: #ECEEF4; }
+            QLabel { color: #A0A6B8; font-size: 13px; }
+            QLineEdit {
+                background-color: #13151B; color: #F1F3F8; border: 1px solid #2C303F;
+                border-radius: 5px; padding: 7px 10px; font-size: 13px;
+            }
+            QLineEdit:focus { border-color: #5C6BC0; }
+            QPushButton {
+                background-color: #212430; color: #E2E5EE; border: 1px solid #35394A;
+                border-radius: 5px; padding: 7px 14px; font-size: 13px; font-weight: 500;
+            }
+            QPushButton:hover { background-color: #2A2E3D; border-color: #484E63; }
+            QPushButton#primaryBtn {
+                background-color: #5C6BC0; border-color: #6B7AD0; color: #FFFFFF; font-weight: 600;
+            }
+            QPushButton#primaryBtn:hover { background-color: #6877CC; }
+        """)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 20)
+        lay.setSpacing(14)
+
+        hdr = QLabel(f"Konfigurasi {mod['name']}")
+        hdr.setStyleSheet("font-size: 16px; font-weight: 600; color: #F4F5F9;")
+        lay.addWidget(hdr)
+
+        sub = QLabel("Pengaturan diterapkan langsung ke konfigurasi lokal dan layanan otomatis di-restart.")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("font-size: 12px; color: #8A90A4;")
+        lay.addWidget(sub)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignLeft)
+        form.setSpacing(10)
+        self.fields = {}
+
+        if self.setup_type in ("mariadb", "postgres"):
+            u = QLineEdit(default_db_user())
+            p = QLineEdit()
+            p.setEchoMode(QLineEdit.Password)
+            p.setPlaceholderText("Masukkan password baru")
+            db = QLineEdit()
+            db.setPlaceholderText("Opsional (kosong = akses semua database)")
+            port = QLineEdit(current_port or mod.get("default_port", "3306"))
+
+            pw_row = QHBoxLayout()
+            pw_row.setSpacing(6)
+            pw_row.addWidget(p, 1)
+            btn_eye = QPushButton("Lihat")
+            btn_eye.setFixedWidth(62)
+            btn_eye.clicked.connect(lambda: (
+                p.setEchoMode(QLineEdit.Normal if p.echoMode() == QLineEdit.Password else QLineEdit.Password),
+                btn_eye.setText("Tutup" if p.echoMode() == QLineEdit.Normal else "Lihat"),
+            ))
+            pw_row.addWidget(btn_eye)
+
+            form.addRow("Username", u)
+            form.addRow("Password", pw_row)
+            form.addRow("Database", db)
+            form.addRow("Port", port)
+            self.fields = {"user": u, "pass": p, "db": db, "port": port}
+            for w in (u, db, port):
+                w.textChanged.connect(self._update_preview)
+
+        elif self.setup_type == "redis":
+            p = QLineEdit()
+            p.setEchoMode(QLineEdit.Password)
+            p.setPlaceholderText("Opsional (kosong = tanpa password)")
+            port = QLineEdit(current_port or "6379")
+            form.addRow("Password", p)
+            form.addRow("Port", port)
+            self.fields = {"pass": p, "port": port}
+            port.textChanged.connect(self._update_preview)
+
+        elif self.setup_type in ("apache", "nginx"):
+            port = QLineEdit(current_port or mod.get("default_port", "80"))
+            doc = QLineEdit(detect_docroot(mod["id"]))
+            doc_row = QHBoxLayout()
+            doc_row.setSpacing(6)
+            doc_row.addWidget(doc, 1)
+            btn_br = QPushButton("Pilih...")
+            btn_br.clicked.connect(lambda: self._browse_dir(doc))
+            doc_row.addWidget(btn_br)
+            form.addRow("Port", port)
+            form.addRow("DocumentRoot", doc_row)
+            self.fields = {"port": port, "docroot": doc}
+            port.textChanged.connect(self._update_preview)
+
+        lay.addLayout(form)
+
+        prev_box = QFrame()
+        prev_box.setStyleSheet("QFrame { background-color: #13151B; border: 1px solid #282C3A; border-radius: 5px; }")
+        pb_lay = QHBoxLayout(prev_box)
+        pb_lay.setContentsMargins(10, 8, 8, 8)
+        pb_lay.setSpacing(8)
+        self.lbl_preview = QLabel("")
+        self.lbl_preview.setStyleSheet('font-family: "IBM Plex Mono", monospace; font-size: 12px; color: #A6ACC0; border: none;')
+        self.lbl_preview.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        pb_lay.addWidget(self.lbl_preview, 1)
+        btn_copy = QPushButton("Salin")
+        btn_copy.setStyleSheet("QPushButton { padding: 4px 10px; font-size: 11px; }")
+        btn_copy.clicked.connect(lambda: QApplication.clipboard().setText(self.lbl_preview.text()))
+        pb_lay.addWidget(btn_copy)
+        lay.addWidget(prev_box)
+        self._update_preview()
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        btns.addStretch(1)
+        b_cancel = QPushButton("Batal")
+        b_cancel.clicked.connect(self.reject)
+        b_ok = QPushButton("Simpan & Terapkan")
+        b_ok.setObjectName("primaryBtn")
+        b_ok.clicked.connect(self._validate_and_accept)
+        btns.addWidget(b_cancel)
+        btns.addWidget(b_ok)
+        lay.addLayout(btns)
+
+    def _update_preview(self):
+        port = self.fields["port"].text().strip() or self.mod.get("default_port", "")
+        if self.setup_type == "mariadb":
+            u = self.fields["user"].text().strip() or "user"
+            db = self.fields["db"].text().strip()
+            self.lbl_preview.setText(f"mariadb -u {u} -p -h 127.0.0.1 -P {port}" + (f" {db}" if db else ""))
+        elif self.setup_type == "postgres":
+            u = self.fields["user"].text().strip() or "user"
+            db = self.fields["db"].text().strip()
+            self.lbl_preview.setText(f"psql -h 127.0.0.1 -p {port} -U {u}" + (f" -d {db}" if db else ""))
+        elif self.setup_type == "redis":
+            self.lbl_preview.setText(f"redis-cli -h 127.0.0.1 -p {port}")
+        elif self.setup_type in ("apache", "nginx"):
+            self.lbl_preview.setText(f"http://localhost:{port}")
+
+    def _browse_dir(self, line_edit):
+        start_dir = line_edit.text() if os.path.isdir(line_edit.text()) else os.path.expanduser("~")
+        d = QFileDialog.getExistingDirectory(self, "Pilih Folder DocumentRoot", start_dir)
+        if d:
+            line_edit.setText(d)
+
+    def _validate_and_accept(self):
+        if self.setup_type in ("mariadb", "postgres"):
+            u = self.fields["user"].text().strip()
+            if not u or not self.fields["pass"].text():
+                QMessageBox.warning(self, "Data Belum Lengkap", "Username dan Password wajib diisi.")
+                return
+            if not re.fullmatch(r"[a-zA-Z0-9_]{1,48}", u):
+                QMessageBox.warning(self, "Username Tidak Valid", "Gunakan huruf, angka, atau underscore (maks 48 karakter).")
+                return
+        port_txt = self.fields["port"].text().strip()
+        if not port_txt.isdigit() or not (1 <= int(port_txt) <= 65535):
+            QMessageBox.warning(self, "Port Tidak Valid", "Port harus berupa angka antara 1 sampai 65535.")
+            return
+        self.accept()
+
+    def build_helper_args(self):
+        if self.setup_type == "mariadb":
+            return ["setup-mariadb", self.fields["user"].text().strip(), self.fields["pass"].text(), self.fields["port"].text().strip(), self.fields["db"].text().strip()]
+        if self.setup_type == "postgres":
+            return ["setup-postgres", self.fields["user"].text().strip(), self.fields["pass"].text(), self.fields["port"].text().strip(), self.fields["db"].text().strip()]
+        if self.setup_type == "redis":
+            return ["setup-redis", self.fields["pass"].text(), self.fields["port"].text().strip()]
+        if self.setup_type == "apache":
+            return ["setup-apache", self.fields["port"].text().strip(), self.fields["docroot"].text().strip()]
+        if self.setup_type == "nginx":
+            return ["setup-nginx", self.fields["port"].text().strip(), self.fields["docroot"].text().strip()]
+        return []
+
+
+class DevHubWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Class DOS DevHub - Local Dev Environment")
+        self.resize(1060, 670)
+        self.setMinimumSize(880, 560)
+        if os.path.exists("/usr/share/class-dos/icons/devhub.png"):
+            self.setWindowIcon(QIcon("/usr/share/class-dos/icons/devhub.png"))
+
+        self.current_category = "Semua Modul"
+        self.search_text = ""
+        self.states = {}
+        self.settings_cache = {"autostart": {}, "versions": {}}
+        self.proc = None
+        self.probe_worker = None
+        self.is_loading = False
+        self.skeleton_rows = []
+        self._shimmer_step = 0
+        self._spin_angle = 0
+        self._initial_pending = True
+
+        self.shimmer_timer = QTimer(self)
+        self.shimmer_timer.setInterval(120)
+        self.shimmer_timer.timeout.connect(self._tick_shimmer)
+
+        self.spin_timer = QTimer(self)
+        self.spin_timer.setInterval(55)
+        self.spin_timer.timeout.connect(self._tick_spinner)
+
+        self._force_quit = False
+        self._tray_notified = False
+
+        self._apply_styles()
+        self._build_ui()
+        self._setup_tray()
+        self.refresh_all(initial=True)
+
+    def _apply_styles(self):
+        self.setStyleSheet("""
+            * { font-family: "IBM Plex Sans", "Noto Sans", sans-serif; }
+            QMainWindow { background-color: #161821; color: #ECEEF4; }
+            QWidget#sidebar { background-color: #12141B; border-right: 1px solid #222634; }
+
+            QListWidget#catList {
+                background: transparent; border: none; outline: none;
+                color: #8E95AA; font-size: 13px;
+                padding: 0 8px;
+            }
+            QListWidget#catList::item {
+                padding: 9px 12px; border-radius: 7px; margin: 1px 0;
+            }
+            QListWidget#catList::item:hover { background-color: #1B1E2A; color: #E8ECF6; }
+            QListWidget#catList::item:selected {
+                background-color: #23273A; color: #FFFFFF; font-weight: bold;
+            }
+
+            QLineEdit#searchBox {
+                background-color: #12141B; color: #ECEEF4; border: 1px solid #282C3C;
+                border-radius: 7px; padding: 7px 11px; font-size: 12px;
+            }
+            QLineEdit#searchBox:focus { border-color: #6370D4; }
+
+            QScrollArea { border: none; background: transparent; }
+            QScrollBar:vertical { background: transparent; width: 6px; margin: 2px 0; }
+            QScrollBar::handle:vertical { background: #2E3346; border-radius: 3px; min-height: 28px; }
+            QScrollBar::handle:vertical:hover { background: #454B66; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+
+            QPlainTextEdit#logBox {
+                background-color: #0E1016; color: #AEB6C9; border-top: 1px solid #222634;
+                font-family: "IBM Plex Mono", "DejaVu Sans Mono", monospace; font-size: 12px;
+                padding: 9px 16px;
+            }
+        """)
+
+    def _build_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # --- LEFT SIDEBAR ---
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(226)
+        s_lay = QVBoxLayout(sidebar)
+        s_lay.setContentsMargins(0, 18, 0, 14)
+        s_lay.setSpacing(14)
+
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(16, 0, 14, 4)
+        brand_row.setSpacing(10)
+        logo = QLabel()
+        if os.path.exists("/usr/share/class-dos/dos-white-tight.png"):
+            logo.setPixmap(QPixmap("/usr/share/class-dos/dos-white-tight.png").scaled(22, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        brand_row.addWidget(logo)
+        b_col = QVBoxLayout()
+        b_col.setSpacing(1)
+        b_name = QLabel("Class DOS DevHub")
+        b_name.setStyleSheet("font-size: 14px; font-weight: bold; color: #F4F6FB; letter-spacing: -0.2px;")
+        b_sub = QLabel("v1.0 · Local Dev Stack")
+        b_sub.setStyleSheet("font-size: 11px; color: #798198;")
+        b_col.addWidget(b_name)
+        b_col.addWidget(b_sub)
+        brand_row.addLayout(b_col)
+        brand_row.addStretch(1)
+        s_lay.addLayout(brand_row)
+
+        self.cat_list = QListWidget()
+        self.cat_list.setObjectName("catList")
+        self.cat_list.setIconSize(QSize(15, 15))
+        for label, ic_key in CATEGORIES:
+            it = QListWidgetItem(ui_icon(ic_key, "#8F96AC", 15), label)
+            self.cat_list.addItem(it)
+        self.cat_list.setCurrentRow(0)
+        self.cat_list.currentTextChanged.connect(self._on_category_changed)
+        s_lay.addWidget(self.cat_list, 1)
+
+        # Clean minimal sidebar footer (no redundant Web Stack card)
+        foot_sep = QFrame()
+        foot_sep.setFixedHeight(1)
+        foot_sep.setStyleSheet("background-color: #202432; margin: 0 14px;")
+        s_lay.addWidget(foot_sep)
+
+        foot_box = QVBoxLayout()
+        foot_box.setContentsMargins(14, 2, 14, 2)
+        foot_box.setSpacing(8)
+
+        self.btn_refresh = QPushButton("Segarkan Status")
+        self.btn_refresh.setIcon(ui_icon("restart", "#C8CDD8", 13))
+        self.btn_refresh.setStyleSheet(
+            "QPushButton { background-color: #1A1D28; color: #DCE0EC; border: 1px solid #2B3042; "
+            "border-radius: 7px; padding: 8px 12px; font-size: 12px; font-weight: bold; } "
+            "QPushButton:hover { background-color: #222636; border-color: #3E455E; color: #FFFFFF; } "
+            "QPushButton:disabled { color: #63687A; }"
+        )
+        self.btn_refresh.clicked.connect(lambda: self.refresh_all(initial=False))
+        foot_box.addWidget(self.btn_refresh)
+
+        lbl_ver = QLabel("Class DOS v1.0.0 · DevHub")
+        lbl_ver.setAlignment(Qt.AlignCenter)
+        lbl_ver.setStyleSheet("font-size: 11px; color: #5E657A;")
+        foot_box.addWidget(lbl_ver)
+        s_lay.addLayout(foot_box)
+
+        root.addWidget(sidebar)
+
+        # --- RIGHT AREA ---
+        splitter = QSplitter(Qt.Vertical)
+        splitter.setHandleWidth(1)
+        splitter.setStyleSheet("QSplitter::handle { background-color: #242735; }")
+
+        self.top_pane = QWidget()
+        t_lay = QVBoxLayout(self.top_pane)
+        t_lay.setContentsMargins(22, 16, 22, 0)
+        t_lay.setSpacing(12)
+
+        hdr_widget = QWidget()
+        hdr_widget.setFixedHeight(48)
+        hdr_row = QHBoxLayout(hdr_widget)
+        hdr_row.setContentsMargins(0, 0, 0, 0)
+        hdr_row.setSpacing(8)
+        hdr_left = QVBoxLayout()
+        hdr_left.setSpacing(2)
+        self.lbl_heading = QLabel("Semua Modul")
+        self.lbl_heading.setStyleSheet("font-size: 20px; font-weight: bold; color: #F5F7FC; letter-spacing: -0.3px;")
+        self.lbl_summary = QLabel("Memindai lingkungan...")
+        self.lbl_summary.setStyleSheet("font-size: 12px; color: #8890A6;")
+        hdr_left.addWidget(self.lbl_heading)
+        hdr_left.addWidget(self.lbl_summary)
+        hdr_row.addLayout(hdr_left, 1)
+
+        # Compact status summary chips with crisp SVG icons (zero text symbols/emojis)
+        self.chip_inst = IconBadge("check", "#4ADE80", "Memindai...", "#172725", "#4ADE80", "#22443A", radius=6, height=26, icon_size=12)
+        self.chip_run = IconBadge("dot", "#34D399", "...", "#162B24", "#34D399", "#224C3C", radius=6, height=26, icon_size=11)
+        self.chip_avail = IconBadge("download", "#A6ACC0", "...", "#1E212E", "#A6ACC0", "#2E3346", radius=6, height=26, icon_size=12)
+        hdr_row.addWidget(self.chip_inst, 0, Qt.AlignVCenter)
+        hdr_row.addWidget(self.chip_run, 0, Qt.AlignVCenter)
+        hdr_row.addWidget(self.chip_avail, 0, Qt.AlignVCenter)
+
+        self.search_box = QLineEdit()
+        self.search_box.setObjectName("searchBox")
+        self.search_box.setPlaceholderText("Cari modul...")
+        self.search_box.setFixedWidth(185)
+        self.search_box.addAction(ui_icon("search", "#7D8396", 13), QLineEdit.LeadingPosition)
+        self.search_box.textChanged.connect(self._on_search)
+        hdr_row.addWidget(self.search_box)
+        t_lay.addWidget(hdr_widget)
+
+        # Active operation loading banner (rotating SVG spinner + indeterminate progress bar)
+        self.loading_banner = QFrame()
+        self.loading_banner.setVisible(False)
+        self.loading_banner.setStyleSheet(
+            "QFrame { background-color: #1C2032; border: 1px solid #353D62; border-radius: 8px; }"
+        )
+        lb_outer = QVBoxLayout(self.loading_banner)
+        lb_outer.setContentsMargins(0, 0, 0, 0)
+        lb_outer.setSpacing(0)
+
+        lb_inner = QHBoxLayout()
+        lb_inner.setContentsMargins(14, 10, 14, 9)
+        lb_inner.setSpacing(10)
+        self.lbl_banner_spin = QLabel()
+        self.lbl_banner_spin.setFixedSize(16, 16)
+        self.lbl_banner_spin.setAlignment(Qt.AlignCenter)
+        self.lbl_banner_spin.setStyleSheet("background: transparent; border: none;")
+        self.lbl_banner_spin.setPixmap(ui_pixmap("spinner", "#818CF8", 16))
+        lb_inner.addWidget(self.lbl_banner_spin)
+
+        lb_text = QVBoxLayout()
+        lb_text.setSpacing(1)
+        self.lbl_banner_title = QLabel("Memproses...")
+        self.lbl_banner_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #F1F3FA; border: none; background: transparent;")
+        self.lbl_banner_sub = QLabel("Mohon tunggu, detail log tampil langsung di Output Aktivitas di bawah.")
+        self.lbl_banner_sub.setStyleSheet("font-size: 11px; color: #8E97B4; border: none; background: transparent;")
+        lb_text.addWidget(self.lbl_banner_title)
+        lb_text.addWidget(self.lbl_banner_sub)
+        lb_inner.addLayout(lb_text, 1)
+        lb_outer.addLayout(lb_inner)
+
+        self.banner_progress = QProgressBar()
+        self.banner_progress.setRange(0, 0)
+        self.banner_progress.setTextVisible(False)
+        self.banner_progress.setFixedHeight(3)
+        self.banner_progress.setStyleSheet(
+            "QProgressBar { background-color: #161927; border: none; border-bottom-left-radius: 7px; border-bottom-right-radius: 7px; } "
+            "QProgressBar::chunk { background-color: #6370D4; border-radius: 1px; }"
+        )
+        lb_outer.addWidget(self.banner_progress)
+        t_lay.addWidget(self.loading_banner)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list_container = QWidget()
+        self.list_container.setStyleSheet("background: transparent;")
+        self.list_lay = QVBoxLayout(self.list_container)
+        self.list_lay.setContentsMargins(0, 4, 4, 14)
+        self.list_lay.setSpacing(8)
+        self.scroll.setWidget(self.list_container)
+        t_lay.addWidget(self.scroll, 1)
+
+        splitter.addWidget(self.top_pane)
+
+        # --- LOG DRAWER ---
+        log_wrap = QWidget()
+        log_wrap.setStyleSheet("background-color: #13151C;")
+        l_lay = QVBoxLayout(log_wrap)
+        l_lay.setContentsMargins(0, 0, 0, 0)
+        l_lay.setSpacing(0)
+
+        log_bar = QHBoxLayout()
+        log_bar.setContentsMargins(16, 6, 16, 6)
+        log_bar.setSpacing(7)
+        self.lbl_log_ico = QLabel()
+        self.lbl_log_ico.setFixedSize(13, 13)
+        self.lbl_log_ico.setAlignment(Qt.AlignCenter)
+        self.lbl_log_ico.setStyleSheet("background: transparent; border: none;")
+        self.lbl_log_ico.setPixmap(ui_pixmap("check", "#34D399", 13))
+        log_bar.addWidget(self.lbl_log_ico)
+
+        self.lbl_log_status = QLabel("Output Aktivitas · Siap")
+        self.lbl_log_status.setStyleSheet("font-size: 12px; font-weight: bold; color: #9BA1B5;")
+        log_bar.addWidget(self.lbl_log_status, 1)
+        btn_clr = QPushButton("Bersihkan Log")
+        btn_clr.setIcon(ui_icon("trash", "#7C8296", 12))
+        btn_clr.setStyleSheet("QPushButton { background: transparent; color: #7C8296; border: none; font-size: 11px; padding: 2px 6px; } QPushButton:hover { color: #FFFFFF; }")
+        btn_clr.clicked.connect(lambda: self.log_box.clear())
+        log_bar.addWidget(btn_clr)
+        l_lay.addLayout(log_bar)
+
+        self.log_box = QPlainTextEdit()
+        self.log_box.setObjectName("logBox")
+        self.log_box.setReadOnly(True)
+        l_lay.addWidget(self.log_box)
+
+        splitter.addWidget(log_wrap)
+        splitter.setSizes([520, 130])
+        root.addWidget(splitter, 1)
+
+    def _setup_tray(self):
+        self.tray = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        icon_path = "/usr/share/class-dos/icons/devhub.png"
+        tray_ico = QIcon()
+        if os.path.exists(icon_path):
+            base_px = QPixmap(icon_path)
+            if not base_px.isNull():
+                for sz in (22, 32, 48):
+                    tray_ico.addPixmap(base_px.scaled(sz, sz, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        if tray_ico.isNull():
+            tray_ico = self.windowIcon()
+        self.tray = QSystemTrayIcon(tray_ico, self)
+        self.tray.setToolTip("Class DOS DevHub · Local Dev Stack")
+        self.tray_menu = QMenu()
+        self.tray_menu.setStyleSheet("""
+            QMenu {
+                background-color: #161924; color: #ECEEF4;
+                border: 1px solid #2C3145; border-radius: 8px; padding: 6px 4px;
+                font-family: "IBM Plex Sans", sans-serif; font-size: 12px;
+            }
+            QMenu::item { padding: 6px 18px 6px 12px; border-radius: 5px; margin: 1px 4px; }
+            QMenu::item:selected { background-color: #252A3D; color: #FFFFFF; }
+            QMenu::item:disabled { color: #6E768E; }
+            QMenu::separator { height: 1px; background: #262B3D; margin: 5px 10px; }
+        """)
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self._rebuild_tray_menu()
+        self.tray.show()
+
+    def _on_tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self.showNormal()
+                self.raise_()
+                self.activateWindow()
+
+    def _rebuild_tray_menu(self):
+        if not self.tray:
+            return
+        self.tray_menu.clear()
+
+        act_open = QAction(ui_icon("cat_all", "#DCE0F0", 14), "Buka Class DOS DevHub", self)
+        act_open.triggered.connect(lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
+        self.tray_menu.addAction(act_open)
+        self.tray_menu.addSeparator()
+
+        # Live installed service controls
+        svc_mods = [m for m in MODULES if m.get("service") and self.states.get(m["id"], {}).get("installed")]
+        running_names = []
+        if svc_mods:
+            for m in svc_mods:
+                st = self.states.get(m["id"], {})
+                is_run = st.get("running", False)
+                svc = m["service"]
+                if is_run:
+                    running_names.append(m["name"])
+                ico = ui_icon("dot", "#34D399" if is_run else "#FBBF24", 12)
+                sub = self.tray_menu.addMenu(ico, f"{m['name']}  ({'Berjalan' if is_run else 'Mati'})")
+                if is_run:
+                    a_rst = QAction(ui_icon("restart", "#C8CDD8", 12), f"Restart {m['name']}", self)
+                    a_rst.triggered.connect(lambda _=False, s=svc: self._run_helper(["service", "restart", s], f"Merestart {s}..."))
+                    sub.addAction(a_rst)
+
+                    a_stp = QAction(ui_icon("stop", "#F87171", 11), f"Hentikan {m['name']}", self)
+                    a_stp.triggered.connect(lambda _=False, s=svc: self._run_helper(["service", "stop", s], f"Menghentikan {s}..."))
+                    sub.addAction(a_stp)
+                else:
+                    a_st = QAction(ui_icon("play", "#34D399", 11), f"Mulai {m['name']}", self)
+                    a_st.triggered.connect(lambda _=False, s=svc: self._run_helper(["service", "start", s], f"Menjalankan {s}..."))
+                    sub.addAction(a_st)
+        else:
+            a_scan = QAction("Memindai layanan...", self)
+            a_scan.setEnabled(False)
+            self.tray_menu.addAction(a_scan)
+
+        self.tray_menu.addSeparator()
+
+        ap_st = self.states.get("apache2", {})
+        if ap_st.get("running"):
+            port = ap_st.get("port", "80")
+            a_web = QAction(ui_icon("ext", "#C8CDD8", 13), f"Buka http://localhost:{port}", self)
+            a_web.triggered.connect(lambda _=False, p=port: subprocess.Popen(["xdg-open", f"http://localhost:{p}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            self.tray_menu.addAction(a_web)
+
+        a_ws = QAction(ui_icon("folder", "#C8CDD8", 13), "Buka Folder Workspace", self)
+        a_ws.triggered.connect(lambda: subprocess.Popen(["xdg-open", os.path.expanduser("~/workspace")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.tray_menu.addAction(a_ws)
+
+        a_ref = QAction(ui_icon("restart", "#C8CDD8", 13), "Segarkan Status", self)
+        a_ref.triggered.connect(lambda: self.refresh_all(initial=False))
+        self.tray_menu.addAction(a_ref)
+
+        self.tray_menu.addSeparator()
+
+        a_quit = QAction(ui_icon("stop", "#F87171", 12), "Keluar DevHub", self)
+        a_quit.triggered.connect(self._quit_app)
+        self.tray_menu.addAction(a_quit)
+
+        if running_names:
+            self.tray.setToolTip(f"Class DOS DevHub · Aktif: {', '.join(running_names)}")
+        else:
+            self.tray.setToolTip("Class DOS DevHub · Semua layanan berhenti")
+
+    def _quit_app(self):
+        self._force_quit = True
+        if self.tray:
+            self.tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        if not self._force_quit and self.tray and self.tray.isVisible():
+            event.ignore()
+            self.hide()
+            if not self._tray_notified:
+                self._tray_notified = True
+                self.tray.showMessage(
+                    "Class DOS DevHub",
+                    "DevHub tetap berjalan di System Tray. Klik ikon tray untuk membuka kembali atau kontrol layanan.",
+                    QSystemTrayIcon.Information,
+                    2500,
+                )
+        else:
+            event.accept()
+
+    def _on_category_changed(self, cat):
+        if cat:
+            self.top_pane.setUpdatesEnabled(False)
+            try:
+                self.current_category = cat
+                self.lbl_heading.setText(cat)
+                is_settings = (cat == "Pengaturan")
+                self.search_box.setVisible(not is_settings)
+                self.chip_inst.setVisible(not is_settings)
+                self.chip_run.setVisible(not is_settings)
+                self.chip_avail.setVisible(not is_settings)
+                self.scroll.verticalScrollBar().setValue(0)
+                self._render_view()
+            finally:
+                self.top_pane.setUpdatesEnabled(True)
+
+    def _on_search(self, txt):
+        self.search_text = txt.strip().lower()
+        self._render_view()
+
+    def _log_line(self, msg):
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        self.log_box.appendPlainText(f"[{ts}] {msg}")
+
+    def _tick_shimmer(self):
+        self._shimmer_step = (self._shimmer_step + 1) % 6
+        for sk in self.skeleton_rows:
+            try:
+                sk.set_phase(self._shimmer_step)
+            except RuntimeError:
+                pass
+
+    def _tick_spinner(self):
+        self._spin_angle = (self._spin_angle + 30) % 360
+        px = ui_pixmap("spinner", "#818CF8", 16, rotate_deg=self._spin_angle)
+        self.lbl_banner_spin.setPixmap(px)
+        if self.is_loading or (self.proc is not None and self.proc.state() != QProcess.NotRunning):
+            self.lbl_log_ico.setPixmap(ui_pixmap("spinner", "#818CF8", 13, rotate_deg=self._spin_angle))
+        if self.is_loading:
+            self.btn_refresh.setIcon(QIcon(ui_pixmap("spinner", "#9BA4C4", 13, rotate_deg=self._spin_angle)))
+
+    def _render_skeleton(self):
+        self._clear_layout(self.list_lay)
+        self.skeleton_rows = []
+        hdr = QLabel("MEMINDAI LINGKUNGAN...")
+        hdr.setStyleSheet("font-size: 11px; font-weight: bold; color: #6E768E; letter-spacing: 1px; margin-top: 8px; margin-bottom: 3px;")
+        self.list_lay.addWidget(hdr)
+        for _ in range(5):
+            sk = SkeletonRow()
+            self.skeleton_rows.append(sk)
+            self.list_lay.addWidget(sk)
+        self.list_lay.addStretch(1)
+        self.shimmer_timer.start()
+
+    def refresh_all(self, initial=False):
+        if self.probe_worker is not None and self.probe_worker.isRunning():
+            return
+        self._initial_pending = initial
+        self.is_loading = True
+        self.btn_refresh.setEnabled(False)
+        self.btn_refresh.setText("Memindai...")
+        self.lbl_summary.setText("Memindai modul dan status layanan...")
+        self.chip_inst.set_badge("spinner", "#4ADE80", "Memindai...")
+        self.chip_run.set_badge("dot", "#34D399", "...")
+        self.chip_avail.set_badge("download", "#A6ACC0", "...")
+        if self.proc is None or self.proc.state() == QProcess.NotRunning:
+            self.lbl_log_status.setText("Output Aktivitas · Memindai layanan...")
+        self._render_skeleton()
+        if not self.spin_timer.isActive():
+            self.spin_timer.start()
+
+        self.probe_worker = ProbeWorker(min_ms=420 if initial else 340, parent=self)
+        self.probe_worker.done.connect(self._on_probe_done)
+        self.probe_worker.start()
+
+    def _on_probe_done(self, new_states):
+        self.shimmer_timer.stop()
+        self.skeleton_rows = []
+        self.is_loading = False
+        self.settings_cache = new_states.pop("__settings__", {"autostart": {}, "versions": {}})
+        self.states = new_states
+
+        installed_cnt = sum(1 for st in self.states.values() if st.get("installed"))
+        running_cnt = sum(1 for st in self.states.values() if st.get("running"))
+        avail_cnt = len(MODULES) - installed_cnt
+
+        self.lbl_summary.setText(f"{installed_cnt} dari {len(MODULES)} modul · {running_cnt} layanan aktif")
+        self.chip_inst.set_badge("check", "#4ADE80", f"{installed_cnt} Terpasang")
+        self.chip_run.set_badge("dot", "#34D399", f"{running_cnt} Berjalan")
+        self.chip_avail.set_badge("download", "#A6ACC0", f"{avail_cnt} Tersedia")
+
+        busy = self.proc is not None and self.proc.state() != QProcess.NotRunning
+        self.btn_refresh.setEnabled(not busy)
+        self.btn_refresh.setText("Segarkan Status")
+        self.btn_refresh.setIcon(ui_icon("restart", "#C8CDD8", 13))
+
+        if not busy:
+            self.spin_timer.stop()
+            self.lbl_log_ico.setPixmap(ui_pixmap("check", "#34D399", 13))
+            self.lbl_log_status.setText("Output Aktivitas · Siap")
+
+        if self._initial_pending:
+            self._initial_pending = False
+            ap = self.states.get("apache2", {})
+            db = self.states.get("mariadb", {})
+            if ap.get("running"):
+                self._log_line(f"Apache httpd (v{ap.get('version', '')}) berjalan lancar di http://localhost:{ap.get('port', '80')}")
+            if db.get("running"):
+                self._log_line(f"MariaDB Server (v{db.get('version', '')}) aktif di port {db.get('port', '3306')}")
+            self._log_line("Class DOS DevHub siap digunakan. Semua sistem normal.")
+
+        self._rebuild_tray_menu()
+        self._render_view()
+
+    def _clear_layout(self, layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+            elif item.layout():
+                self._clear_layout(item.layout())
+
+    def _render_view(self):
+        if self.is_loading:
+            return
+        was_enabled = self.top_pane.updatesEnabled()
+        if was_enabled:
+            self.top_pane.setUpdatesEnabled(False)
+        try:
+            self._clear_layout(self.list_lay)
+            if self.current_category == "Pengaturan":
+                self._render_settings()
+                return
+            self._render_modules_list()
+        finally:
+            if was_enabled:
+                self.top_pane.setUpdatesEnabled(True)
+
+    def _render_modules_list(self):
+
+        busy = self.proc is not None and self.proc.state() != QProcess.NotRunning
+        filtered = []
+        for m in MODULES:
+            if self.current_category != "Semua Modul" and m["category"] != self.current_category:
+                continue
+            if self.search_text:
+                hay = f"{m['name']} {m['desc']} {m['category']}".lower()
+                if self.search_text not in hay:
+                    continue
+            filtered.append(m)
+
+        if not filtered:
+            empty = QLabel("Tidak ada modul yang cocok dengan pencarian.")
+            empty.setStyleSheet("font-size: 13px; color: #7C8296; padding: 28px 4px;")
+            self.list_lay.addWidget(empty)
+            self.list_lay.addStretch(1)
+            return
+
+        running_list = [m for m in filtered if self.states.get(m["id"], {}).get("running")]
+        installed_list = [m for m in filtered if self.states.get(m["id"], {}).get("installed") and not self.states.get(m["id"], {}).get("running")]
+        available_list = [m for m in filtered if not self.states.get(m["id"], {}).get("installed")]
+
+        if running_list:
+            self._add_section("LAYANAN BERJALAN", running_list, busy)
+        if installed_list:
+            self._add_section("TERPASANG", installed_list, busy)
+        if available_list:
+            self._add_section("TERSEDIA UNTUK DIINSTAL", available_list, busy)
+
+        self.list_lay.addStretch(1)
+
+    def _add_section(self, title, mods, busy):
+        hdr = QLabel(title)
+        hdr.setStyleSheet("font-size: 11px; font-weight: bold; color: #6E768E; letter-spacing: 1px; margin-top: 8px; margin-bottom: 3px;")
+        self.list_lay.addWidget(hdr)
+        for m in mods:
+            self.list_lay.addWidget(self._make_row(m, self.states.get(m["id"], {}), busy))
+
+    def _make_row(self, mod, st, busy):
+        row = QFrame()
+        row.setStyleSheet(
+            "QFrame#modRow { background-color: #1D202C; border: 1px solid #2A2E3E; border-radius: 8px; } "
+            "QFrame#modRow:hover { background-color: #222636; border-color: #383E54; }"
+        )
+        row.setObjectName("modRow")
+
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(14, 11, 14, 11)
+        lay.setSpacing(13)
+
+        icon_lbl = QLabel()
+        icon_lbl.setFixedSize(36, 36)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setStyleSheet("background: transparent; border: none;")
+        icon_lbl.setPixmap(svg_pixmap(BRAND_SVGS.get(mod["id"], BRAND_SVGS["node"]), size=32))
+        lay.addWidget(icon_lbl)
+
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        title_txt = mod["name"]
+        if mod["id"] == "php" and st.get("version"):
+            m_ver = re.match(r"(\d+\.\d+)", st["version"])
+            if m_ver:
+                title_txt = f"PHP {m_ver.group(1)}"
+        lbl_name = QLabel(title_txt)
+        lbl_name.setStyleSheet("font-size: 14px; font-weight: bold; color: #F4F6FB; border: none; background: transparent;")
+        info.addWidget(lbl_name)
+
+        ver_prefix = f"v{st['version'].lstrip('v')} · " if st.get("version") else ""
+        port_suffix = f" · Port {st['port']}" if (st.get("running") and st.get("port")) else ""
+        lbl_sub = QLabel(f"{ver_prefix}{mod['desc']}{port_suffix}")
+        lbl_sub.setWordWrap(True)
+        lbl_sub.setStyleSheet("font-size: 12px; color: #8E96AD; border: none; background: transparent;")
+        info.addWidget(lbl_sub)
+        lay.addLayout(info, 1)
+
+        # Compact status badge with crisp SVG icon (zero text bullets/emojis)
+        if st.get("running"):
+            st_lbl = IconBadge("dot", "#34D399", "Berjalan", "#142B24", "#34D399", "#224C3C", radius=11, height=23, icon_size=10)
+        elif st.get("installed"):
+            if mod.get("service"):
+                st_lbl = IconBadge("dot", "#FBBF24", "Mati", "#2B2416", "#FBBF24", "#4A3D22", radius=11, height=23, icon_size=10)
+            else:
+                st_lbl = IconBadge("check", "#A8B0C6", "Terpasang", "#222636", "#A8B0C6", "#32384E", radius=11, height=23, icon_size=11)
+        else:
+            st_lbl = IconBadge("download", "#8E95AA", "Tersedia", "#222636", "#8E95AA", "#2E3346", radius=11, height=23, icon_size=11)
+        lay.addWidget(st_lbl, 0, Qt.AlignVCenter)
+
+        # Action buttons
+        btn_css = (
+            "QPushButton { background-color: #242838; color: #E2E5EE; border: 1px solid #363C52; "
+            "border-radius: 5px; padding: 5px 10px; font-size: 12px; font-weight: 500; } "
+            "QPushButton:hover { background-color: #2E3347; border-color: #4D5470; color: #FFFFFF; } "
+            "QPushButton:disabled { color: #63687A; border-color: #282B38; }"
+        )
+        primary_css = (
+            "QPushButton { background-color: #5C6BC0; color: #FFFFFF; border: 1px solid #6E7DD1; "
+            "border-radius: 5px; padding: 5px 12px; font-size: 12px; font-weight: 600; } "
+            "QPushButton:hover { background-color: #6978CE; } "
+            "QPushButton:disabled { background-color: #2A2E3D; color: #6B7082; border-color: #35394A; }"
+        )
+        stop_css = (
+            "QPushButton { background-color: #261C24; color: #FCA5A5; border: 1px solid #522E3A; "
+            "border-radius: 5px; padding: 5px 10px; font-size: 12px; font-weight: 500; } "
+            "QPushButton:hover { background-color: #35212C; }"
+        )
+
+        act_lay = QHBoxLayout()
+        act_lay.setSpacing(6)
+
+        if mod.get("multi_ver"):
+            b_ver = QPushButton("Versi")
+            b_ver.setIcon(ui_icon("versions", "#C8CDD8", 12))
+            b_ver.setEnabled(not busy)
+            b_ver.setStyleSheet(btn_css)
+            b_ver.clicked.connect(lambda _=False, tk=mod["multi_ver"]: self._open_versions(tk))
+            act_lay.addWidget(b_ver)
+
+        if not st.get("installed") and mod.get("install_id"):
+            b_inst = QPushButton("Install 1-Klik")
+            b_inst.setIcon(ui_icon("download", "#FFFFFF", 12))
+            b_inst.setEnabled(not busy)
+            b_inst.setStyleSheet(primary_css)
+            b_inst.clicked.connect(lambda _=False, mid=mod["install_id"], mn=mod["name"]: self._run_helper(["install", mid], f"Memasang {mn}..."))
+            act_lay.addWidget(b_inst)
+        else:
+            if mod.get("setup"):
+                b_cfg = QPushButton("Atur")
+                b_cfg.setIcon(ui_icon("sliders", "#C8CDD8", 12))
+                b_cfg.setEnabled(not busy)
+                b_cfg.setStyleSheet(btn_css)
+                b_cfg.clicked.connect(lambda _=False, m=mod, p=st.get("port", ""): self._open_setup(m, p))
+                act_lay.addWidget(b_cfg)
+
+            if mod.get("web_url") and st.get("running"):
+                url = f"http://localhost:{st.get('port', '80')}"
+                b_open = QPushButton("Buka")
+                b_open.setIcon(ui_icon("ext", "#C8CDD8", 11))
+                b_open.setStyleSheet(btn_css)
+                b_open.clicked.connect(lambda _=False, u=url: subprocess.Popen(["xdg-open", u], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                act_lay.addWidget(b_open)
+            elif mod.get("custom_url") and st.get("installed"):
+                b_open = QPushButton("Buka")
+                b_open.setIcon(ui_icon("ext", "#C8CDD8", 11))
+                b_open.setStyleSheet(btn_css)
+                b_open.clicked.connect(lambda _=False, u=mod["custom_url"]: subprocess.Popen(["xdg-open", u], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                act_lay.addWidget(b_open)
+
+            if mod.get("service"):
+                if st.get("running"):
+                    b_rst = QPushButton("Restart")
+                    b_rst.setIcon(ui_icon("restart", "#C8CDD8", 11))
+                    b_rst.setEnabled(not busy)
+                    b_rst.setStyleSheet(btn_css)
+                    b_rst.clicked.connect(lambda _=False, s=mod["service"]: self._run_helper(["service", "restart", s], f"Merestart {s}..."))
+                    act_lay.addWidget(b_rst)
+
+                    b_stop = QPushButton("Hentikan")
+                    b_stop.setEnabled(not busy)
+                    b_stop.setStyleSheet(stop_css)
+                    b_stop.clicked.connect(lambda _=False, s=mod["service"]: self._run_helper(["service", "stop", s], f"Menghentikan {s}..."))
+                    act_lay.addWidget(b_stop)
+                else:
+                    b_start = QPushButton("Mulai")
+                    b_start.setIcon(ui_icon("play", "#FFFFFF", 10))
+                    b_start.setEnabled(not busy)
+                    b_start.setStyleSheet(primary_css)
+                    b_start.clicked.connect(lambda _=False, s=mod["service"]: self._run_helper(["service", "start", s], f"Menjalankan {s}..."))
+                    act_lay.addWidget(b_start)
+            elif not mod.get("custom_url") and st.get("installed"):
+                b_term = QPushButton("Terminal")
+                b_term.setIcon(ui_icon("term", "#C8CDD8", 12))
+                b_term.setStyleSheet(btn_css)
+                b_term.clicked.connect(self._open_terminal)
+                act_lay.addWidget(b_term)
+
+            if mod.get("install_id"):
+                b_un = QPushButton()
+                b_un.setIcon(ui_icon("trash", "#E598A8", 13))
+                b_un.setToolTip(f"Hapus / Uninstall {mod['name']}")
+                b_un.setFixedWidth(32)
+                b_un.setEnabled(not busy)
+                b_un.setStyleSheet(
+                    "QPushButton { background-color: #251B22; border: 1px solid #452935; "
+                    "border-radius: 5px; padding: 5px; } "
+                    "QPushButton:hover { background-color: #3C222D; border-color: #6B3548; } "
+                    "QPushButton:disabled { opacity: 0.4; }"
+                )
+                b_un.clicked.connect(lambda _=False, m=mod: self._confirm_uninstall(m))
+                act_lay.addWidget(b_un)
+
+        lay.addLayout(act_lay)
+        return row
+
+    def _render_settings(self):
+        busy = self.proc is not None and self.proc.state() != QProcess.NotRunning
+        btn_css = (
+            "QPushButton { background-color: #242838; color: #E2E5EE; border: 1px solid #363C52; "
+            "border-radius: 5px; padding: 6px 12px; font-size: 12px; font-weight: 500; } "
+            "QPushButton:hover { background-color: #2E3347; border-color: #4D5470; }"
+        )
+
+        # Section 0: Aplikasi & System Tray
+        h0 = QLabel("APLIKASI & SYSTEM TRAY")
+        h0.setStyleSheet("font-size: 11px; font-weight: bold; color: #6E768E; letter-spacing: 1px; margin-top: 4px;")
+        self.list_lay.addWidget(h0)
+
+        tray_desk = os.path.expanduser("~/.config/autostart/classdos-devhub-tray.desktop")
+        tray_on = os.path.isfile(tray_desk)
+        t_card = QFrame()
+        t_card.setStyleSheet("QFrame { background-color: #1D202C; border: 1px solid #2A2E3E; border-radius: 8px; }")
+        tl = QHBoxLayout(t_card)
+        tl.setContentsMargins(14, 11, 14, 11)
+        tl.setSpacing(12)
+        t_col = QVBoxLayout()
+        t_col.setSpacing(2)
+        t_title = QLabel("Jalankan DevHub di System Tray saat login")
+        t_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #F4F5F9; border: none;")
+        t_desc = QLabel("Ikon DevHub langsung siap di panel atas untuk kontrol cepat Apache2, MariaDB, dan layanan lain")
+        t_desc.setStyleSheet("font-size: 12px; color: #8E95AA; border: none;")
+        t_col.addWidget(t_title)
+        t_col.addWidget(t_desc)
+        tl.addLayout(t_col, 1)
+        if tray_on:
+            tl.addWidget(IconBadge("check", "#34D399", "Aktif", "#142B24", "#34D399", "#224C3C", radius=11, height=23, icon_size=11), 0, Qt.AlignVCenter)
+        else:
+            tl.addWidget(IconBadge("dot", "#8E95AA", "Nonaktif", "#222636", "#8E95AA", "#2E3346", radius=11, height=23, icon_size=10), 0, Qt.AlignVCenter)
+        b_tr = QPushButton("Nonaktifkan" if tray_on else "Aktifkan")
+        b_tr.setStyleSheet(btn_css)
+        b_tr.clicked.connect(lambda: self._toggle_tray_autostart(not tray_on))
+        tl.addWidget(b_tr)
+        self.list_lay.addWidget(t_card)
+
+        # Section 1: Autostart Saat Boot
+        h1 = QLabel("AUTOSTART LAYANAN SAAT BOOT")
+        h1.setStyleSheet("font-size: 11px; font-weight: 700; color: #7B8298; letter-spacing: 0.6px; margin-top: 4px;")
+        self.list_lay.addWidget(h1)
+
+        detected_svcs = [m for m in MODULES if m.get("service") and self.states.get(m["id"], {}).get("installed")]
+        autostart_cache = self.settings_cache.get("autostart", {})
+        for m in detected_svcs:
+            svc_id = m["service"]
+            svc_name = m["name"]
+            enabled = autostart_cache.get(svc_id, False)
+            card = QFrame()
+            card.setStyleSheet("QFrame { background-color: #1D202C; border: 1px solid #2A2E3E; border-radius: 8px; }")
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(14, 11, 14, 11)
+            cl.setSpacing(12)
+
+            ico = QLabel()
+            ico.setFixedSize(28, 28)
+            ico.setAlignment(Qt.AlignCenter)
+            ico.setStyleSheet("background: transparent; border: none;")
+            ico.setPixmap(svg_pixmap(BRAND_SVGS.get(m["id"], BRAND_SVGS["node"]), size=24))
+            cl.addWidget(ico)
+
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            t = QLabel(svc_name)
+            t.setStyleSheet("font-size: 13px; font-weight: bold; color: #F4F5F9; border: none;")
+            d = QLabel(f"Layanan sistem ({svc_id}) · {m['desc']}")
+            d.setStyleSheet("font-size: 12px; color: #8E95AA; border: none;")
+            col.addWidget(t)
+            col.addWidget(d)
+            cl.addLayout(col, 1)
+
+            if enabled:
+                st_b = IconBadge("check", "#34D399", "Aktif saat boot", "#142B24", "#34D399", "#224C3C", radius=11, height=23, icon_size=11)
+            else:
+                st_b = IconBadge("dot", "#8E95AA", "Manual", "#222636", "#8E95AA", "#2E3346", radius=11, height=23, icon_size=10)
+            cl.addWidget(st_b, 0, Qt.AlignVCenter)
+
+            b = QPushButton("Nonaktifkan" if enabled else "Aktifkan Boot")
+            b.setEnabled(not busy)
+            b.setStyleSheet(btn_css)
+            act = "disable" if enabled else "enable"
+            b.clicked.connect(lambda _=False, a=act, s=svc_id: self._run_helper(["autostart", a, s], f"Mengubah autostart {s}..."))
+            cl.addWidget(b)
+            self.list_lay.addWidget(card)
+
+        # Section 2: Multi-Versi Runtime
+        h2 = QLabel("MANAJEMEN MULTI-VERSI RUNTIME")
+        h2.setStyleSheet("font-size: 11px; font-weight: 700; color: #7B8298; letter-spacing: 0.6px; margin-top: 10px;")
+        self.list_lay.addWidget(h2)
+
+        versions_cache = self.settings_cache.get("versions", {})
+        for key in ("php", "node", "java", "go", "python"):
+            inst_set, active_v = versions_cache.get(key, (set(), ""))
+            card = QFrame()
+            card.setStyleSheet("QFrame { background-color: #1D202C; border: 1px solid #2A2E3E; border-radius: 8px; }")
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(14, 10, 14, 10)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            t = QLabel(MULTI_VERSIONS[key]["title"])
+            t.setStyleSheet("font-size: 13px; font-weight: 700; color: #F4F5F9; border: none;")
+            ver_info = f"Aktif: {active_v}" if active_v else "Belum terpasang"
+            if len(inst_set) > 1:
+                ver_info += f" · Terpasang: {', '.join(sorted(inst_set))}"
+            d = QLabel(ver_info)
+            d.setStyleSheet("font-size: 12px; color: #8E95AA; border: none;")
+            col.addWidget(t)
+            col.addWidget(d)
+            cl.addLayout(col, 1)
+
+            b = QPushButton("Kelola Versi")
+            b.setIcon(ui_icon("versions", "#C8CDD8", 12))
+            b.setEnabled(not busy)
+            b.setStyleSheet(btn_css)
+            b.clicked.connect(lambda _=False, tk=key: self._open_versions(tk))
+            cl.addWidget(b)
+            self.list_lay.addWidget(card)
+
+        # Section 3: Pintasan Folder & Konfigurasi
+        h3 = QLabel("PINTASAN FOLDER & KONFIGURASI")
+        h3.setStyleSheet("font-size: 11px; font-weight: 700; color: #7B8298; letter-spacing: 0.6px; margin-top: 10px;")
+        self.list_lay.addWidget(h3)
+
+        paths_row = QHBoxLayout()
+        paths_row.setSpacing(8)
+        cfg_paths = [
+            ("Workspace", os.path.expanduser("~/workspace")),
+            ("DocumentRoot", "/var/www/html"),
+            ("Konfig Apache2", "/etc/apache2"),
+            ("Konfig MariaDB", "/etc/mysql"),
+        ]
+        for extra_lbl, extra_dir in (("Konfig Nginx", "/etc/nginx"), ("Konfig PostgreSQL", "/etc/postgresql"), ("Konfig Redis", "/etc/redis")):
+            if os.path.isdir(extra_dir):
+                cfg_paths.append((extra_lbl, extra_dir))
+        for lbl, path in cfg_paths:
+            b = QPushButton(lbl)
+            b.setIcon(ui_icon("folder", "#C8CDD8", 13))
+            b.setStyleSheet(btn_css)
+            b.clicked.connect(lambda _=False, p=path: subprocess.Popen(["xdg-open", p if os.path.exists(p) else os.path.expanduser("~")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            paths_row.addWidget(b)
+        paths_row.addStretch(1)
+        self.list_lay.addLayout(paths_row)
+        self.list_lay.addStretch(1)
+
+    def _toggle_tray_autostart(self, enable):
+        adir = os.path.expanduser("~/.config/autostart")
+        apath = os.path.join(adir, "classdos-devhub-tray.desktop")
+        if enable:
+            os.makedirs(adir, exist_ok=True)
+            with open(apath, "w") as f:
+                f.write(
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Name=Class DOS DevHub (System Tray)\n"
+                    "Exec=/usr/local/bin/classdos-devhub --tray\n"
+                    "Icon=/usr/share/class-dos/icons/devhub.png\n"
+                    "Terminal=false\n"
+                    "X-KDE-autostart-after=panel\n"
+                )
+            self._log_line("Autostart DevHub System Tray diaktifkan.")
+        else:
+            if os.path.exists(apath):
+                os.remove(apath)
+            self._log_line("Autostart DevHub System Tray dinonaktifkan.")
+        self._render_view()
+
+    def _confirm_uninstall(self, mod):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"Hapus {mod['name']}")
+        box.setText(f"Hapus {mod['name']} dari sistem?")
+        box.setInformativeText("Paket modul akan dihapus lewat APT. Anda dapat memasangnya kembali kapan saja dengan 1-Klik Install.")
+        box.setIcon(QMessageBox.Question)
+        btn_yes = box.addButton("Hapus Modul", QMessageBox.DestructiveRole)
+        btn_no = box.addButton("Batal", QMessageBox.RejectRole)
+        box.setDefaultButton(btn_no)
+        box.setStyleSheet("""
+            QMessageBox { background-color: #1A1C23; color: #ECEEF4; }
+            QLabel { color: #D8DCE8; font-size: 13px; }
+            QPushButton {
+                background-color: #242838; color: #E2E5EE; border: 1px solid #363C52;
+                border-radius: 6px; padding: 6px 14px; font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #2E3347; border-color: #4D5470; }
+        """)
+        btn_yes.setStyleSheet(
+            "QPushButton { background-color: #3C222D; color: #FCA5A5; border: 1px solid #6B3244; "
+            "border-radius: 6px; padding: 6px 14px; font-size: 12px; font-weight: bold; } "
+            "QPushButton:hover { background-color: #4D2837; color: #FFFFFF; }"
+        )
+        box.exec_()
+        if box.clickedButton() == btn_yes:
+            self._run_helper(["uninstall", mod["install_id"]], f"Menghapus {mod['name']}...")
+
+    def _open_versions(self, tool_key):
+        dlg = VersionManagerDialog(tool_key, self)
+        if dlg.exec_() == QDialog.Accepted and dlg.chosen_args:
+            self._run_helper(dlg.chosen_args, dlg.chosen_title)
+
+    def _open_terminal(self):
+        ws = os.path.expanduser("~/workspace")
+        wd = ws if os.path.isdir(ws) else os.path.expanduser("~")
+        subprocess.Popen(["konsole", "--workdir", wd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _open_setup(self, mod, current_port):
+        dlg = QuickSetupDialog(mod, current_port, self)
+        if dlg.exec_() == QDialog.Accepted:
+            args = dlg.build_helper_args()
+            if args:
+                self._run_helper(args, f"Menerapkan konfigurasi {mod['name']}...")
+
+    def _toggle_webstack(self):
+        ap_up = self.states.get("apache2", {}).get("running", False)
+        db_up = self.states.get("mariadb", {}).get("running", False)
+        if ap_up and db_up:
+            self._run_helper(["webstack", "stop"], "Menghentikan Web Stack (Apache2 & MariaDB)...")
+        else:
+            self._run_helper(["webstack", "start"], "Menyalakan Web Stack (Apache2 & MariaDB)...")
+
+    def _run_helper(self, helper_args, status_title):
+        if self.proc is not None and self.proc.state() != QProcess.NotRunning:
+            return
+        self.lbl_banner_title.setText(status_title)
+        self.loading_banner.setVisible(True)
+        self.btn_refresh.setEnabled(False)
+        if not self.spin_timer.isActive():
+            self.spin_timer.start()
+        self.lbl_log_status.setText(f"Output Aktivitas · {status_title}")
+        self._log_line(status_title)
+
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._on_proc_output)
+        self.proc.finished.connect(self._on_proc_finished)
+        self.proc.start("sudo", ["-n", HELPER, *helper_args])
+        self._render_view()
+
+    def _on_proc_output(self):
+        if not self.proc:
+            return
+        txt = bytes(self.proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+        if txt:
+            self.log_box.moveCursor(self.log_box.textCursor().End)
+            self.log_box.insertPlainText(txt)
+            self.log_box.ensureCursorVisible()
+
+    def _on_proc_finished(self, exit_code, _status):
+        self._on_proc_output()
+        self.loading_banner.setVisible(False)
+        if exit_code == 0:
+            self.lbl_log_ico.setPixmap(ui_pixmap("check", "#34D399", 13))
+            self.lbl_log_status.setText("Output Aktivitas · Selesai")
+        else:
+            self.lbl_log_ico.setPixmap(ui_pixmap("alert", "#F87171", 13))
+            self.lbl_log_status.setText(f"Output Aktivitas · Gagal (kode {exit_code})")
+        self.proc = None
+        self.refresh_all(initial=False)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Class DOS DevHub")
+    app.setQuitOnLastWindowClosed(False)
+    f = QFont("IBM Plex Sans", 10)
+    f.setStyleStrategy(QFont.PreferAntialias)
+    app.setFont(f)
+
+    sock_name = f"classdos-devhub-{os.getuid()}"
+    probe = QLocalSocket()
+    probe.connectToServer(sock_name)
+    if probe.waitForConnected(250):
+        probe.write(b"raise\n")
+        probe.flush()
+        probe.waitForBytesWritten(250)
+        probe.disconnectFromServer()
+        return 0
+
+    QLocalServer.removeServer(sock_name)
+    server = QLocalServer()
+    server.listen(sock_name)
+
+    win = DevHubWindow()
+
+    def on_new_conn():
+        conn = server.nextPendingConnection()
+        if conn:
+            conn.waitForReadyRead(100)
+            conn.close()
+            win.showNormal()
+            win.raise_()
+            win.activateWindow()
+
+    server.newConnection.connect(on_new_conn)
+    if "--tray" not in sys.argv:
+        win.show()
+    rc = app.exec_()
+    server.close()
+    QLocalServer.removeServer(sock_name)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

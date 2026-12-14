@@ -1,0 +1,22 @@
+#!/bin/bash
+grep -q "boot=casper" /proc/cmdline || exit 0
+
+mkdir -p "$HOME/Desktop"
+sudo -n /usr/local/libexec/classdos-dedup-live-desktop 2>/dev/null || true
+
+cat << "DESK" > "$HOME/Desktop/install-classdos.desktop"
+[Desktop Entry]
+Type=Application
+Name=Install Class DOS 1.0.0
+Comment=Pasang Class DOS 1.0.0 (Ijen) ke Hard Disk / SSD
+Exec=sudo -E /usr/bin/calamares
+Icon=/usr/share/class-dos/dos-white-tight.png
+Terminal=false
+Categories=System;
+DESK
+chmod +x "$HOME/Desktop/install-classdos.desktop"
+
+if grep -q "classdos.installer=1" /proc/cmdline; then
+    sleep 2.5
+    sudo -E /usr/bin/calamares >/tmp/calamares-live.log 2>&1 &
+fi

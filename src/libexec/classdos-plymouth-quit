@@ -1,0 +1,6 @@
+#!/bin/bash
+if grep -q "boot=casper" /proc/cmdline; then
+    exec /usr/bin/plymouth quit
+fi
+/usr/local/bin/classdos-fb-handoff || true
+exec /usr/bin/plymouth quit --retain-splash

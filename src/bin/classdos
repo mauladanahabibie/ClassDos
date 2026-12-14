@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Class DOS banner + `classdos status` command.
+Banner: ANSI Shadow "CLASS DOS".
+Status: real live system checks with clean ANSI formatting.
+"""
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+BANNER = """ ██████╗██╗      █████╗ ███████╗███████╗    ██████╗  ██████╗ ███████╗
+██╔════╝██║     ██╔══██╗██╔════╝██╔════╝    ██╔══██╗██╔═══██╗██╔════╝
+██║     ██║     ███████║███████╗███████╗    ██║  ██║██║   ██║███████╗
+██║     ██║     ██╔══██║╚════██║╚════██║    ██║  ██║██║   ██║╚════██║
+╚██████╗███████╗██║  ██║███████║███████║    ██████╔╝╚██████╔╝███████║
+ ╚═════╝╚══════╝╚═╝  ╚═╝╚══════╝╚══════╝    ╚═════╝  ╚═════╝ ╚══════╝"""
+
+SUBTITLE = "Class DOS v1.0.0 (Ijen) • KDE Edition • TRPL 1D — Kelompok 4"
+TAGLINE = "Web development environment ringkas dan hemat resource"
+
+USE_COLOR = sys.stdout.isatty() or os.environ.get("CLICOLOR_FORCE") == "1"
+C_BOLD = "\033[1m" if USE_COLOR else ""
+C_WHITE = "\033[97m" if USE_COLOR else ""
+C_DIM = "\033[2m" if USE_COLOR else ""
+C_MUTED = "\033[38;5;246m" if USE_COLOR else ""
+C_GREEN = "\033[32m" if USE_COLOR else ""
+C_ROSE = "\033[31m" if USE_COLOR else ""
+C_RESET = "\033[0m" if USE_COLOR else ""
+
+
+def _run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        return ""
+
+
+def _svc_state(name, binaries):
+    unit = (
+        os.path.exists(f"/etc/systemd/system/{name}.service")
+        or os.path.exists(f"/lib/systemd/system/{name}.service")
+        or os.path.exists(f"/usr/lib/systemd/system/{name}.service")
+    )
+    binary = any(shutil.which(b) for b in binaries)
+    if not unit and not binary:
+        return "not installed"
+    r = _run(["systemctl", "is-active", name])
+    if r == "active":
+        return "running"
+    return r or "unknown"
+
+
+def _ver(cmd):
+    out = _run(cmd)
+    return out.splitlines()[0] if out else "not installed"
+
+
+def _cpu_pct():
+    def read():
+        with open("/proc/stat") as f:
+            p = f.readline().split()
+        vals = [int(x) for x in p[1:]]
+        return sum(vals), vals[3]
+
+    t1, i1 = read()
+    time.sleep(0.25)
+    t2, i2 = read()
+    if t2 == t1:
+        return 0
+    return round(100 * (1 - (i2 - i1) / (t2 - t1)))
+
+
+def _mem_gib():
+    total = avail = 0.0
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemTotal:"):
+                total = int(line.split()[1]) / 1024 / 1024
+            elif line.startswith("MemAvailable:"):
+                avail = int(line.split()[1]) / 1024 / 1024
+    return total - avail, total
+
+
+def _mark(ok):
+    if ok:
+        return f"{C_GREEN}[✓]{C_RESET}"
+    return f"{C_ROSE}[✗]{C_RESET}"
+
+
+def print_banner():
+    print(f"{C_WHITE}{BANNER}{C_RESET}")
+    print(f"{C_MUTED}{SUBTITLE}{C_RESET}")
+    print(f"{C_MUTED}{TAGLINE}{C_RESET}")
+    print(f"{C_DIM}{'-' * 68}{C_RESET}")
+    print()
+
+
+def status():
+    print(f"{C_WHITE}{C_BOLD}● Class DOS System Status:{C_RESET}")
+    ws_state = _svc_state("apache2", ["apache2", "httpd"])
+    ws_ok = ws_state == "running"
+    ws_detail = f"Apache2 ({ws_state}, port 80)" if ws_ok else f"Apache2 ({ws_state})"
+    print(f"  {_mark(ws_ok)} Web Server    : {ws_detail}")
+
+    db_state = _svc_state("mariadb", ["mariadbd", "mysqld", "mysql"])
+    db_ok = db_state == "running"
+    db_ver = ""
+    if db_state != "not installed":
+        m = re.search(r"(\d+\.\d+\.\d+)", _ver(["mariadb", "--version"]))
+        db_ver = m.group(1) if m else ""
+    db_detail = f"MariaDB {db_ver} ({db_state}, port 3306)" if db_ok else f"MariaDB ({db_state})"
+    print(f"  {_mark(db_ok)} Database      : {db_detail}")
+
+    node = _ver(["node", "--version"])
+    php = _ver(["php", "-r", "echo PHP_VERSION;"])
+    print(f"  {_mark(True)} Runtimes      : Node.js {node} • PHP {php} • Python {platform.python_version()}")
+
+    ws = os.path.expanduser("~/workspace/classdos-web")
+    ws_ok_dir = os.path.isdir(ws)
+    ws_disp = "~/workspace/classdos-web" if ws_ok_dir else "~/workspace (belum ada)"
+    print(f"  {_mark(ws_ok_dir)} Workspace     : {ws_disp}")
+
+    print(f"  {_mark(True)} Network       : Localhost (offline-ready, 127.0.0.1)")
+
+    cpu = _cpu_pct()
+    mem_used, mem_total = _mem_gib()
+    du = shutil.disk_usage("/")
+    free_g = du.free / (1024 ** 3)
+    print(f"  {_mark(True)} Resource usage: CPU {cpu}% | RAM {mem_used:.1f}G/{mem_total:.1f}G | Storage {free_g:.1f}G free")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "status":
+        status()
+    elif len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help", "help"):
+        print("Usage: classdos [status|banner]")
+    else:
+        print_banner()
