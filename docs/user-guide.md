@@ -10,7 +10,7 @@
 ## 2. Verifikasi Integritas File ISO
 Sebelum memasang ISO ke VM uji, pastikan checksum SHA-256 cocok:
 ```bash
-sha256sum -c class-dos-1.0.0-amd64.iso.sha256
+sha256sum -c class-dos-1.0.0-ijen-amd64.iso.sha256
 ```
 
 ## 3. Memulai & Menemukan Fitur Utama
