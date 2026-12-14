@@ -28,6 +28,8 @@ Dijalankan sebagai user non-root (`classdos`) pada VM `ubuntu24.04(Custom)` tang
 - **Proteksi Ikon Desktop**: Uji `rm ~/Desktop/classdos-devhub.desktop` sebagai `classdos` ditolak (`Operation not permitted`), sementara buat/hapus file pribadi di Desktop tetap berjalan normal.
 - **Uji Akun Baru (`student`)**: Pembuatan akun baru `useradd -m -G sudo student` mewarisi 4 ikon Desktop, Welcome docs, Latte Dock DevHub pin, jam top bar `10pt`, `.bashrc` + `classdos status`, serta akses `sudo -n` ke `classdos-devhub-helper`.
 
-## 3. Pengujian yang Menunggu Build ISO (PA4)
-- **T09 Live Session pada VM uji baru** — *NOT RUN (menunggu proses build `.iso`)*.
-- **T10 Instalasi ke disk virtual kosong & First Boot tanpa ISO** — *NOT RUN (menunggu proses build `.iso`)*.
+## 3. Pengujian pada ISO Final (PA4)
+
+ISO final Class DOS 1.0.0 (Ijen) sudah dirilis (lihat [`release/lokasi-ISO.txt`](../release/lokasi-ISO.txt)). Pengujian berikut sudah dijalankan pada ISO final dan berfungsi:
+- **T09 Live Session pada VM uji baru** — **PASS** (sudah dites dan berfungsi).
+- **T10 Instalasi ke disk virtual kosong & First Boot tanpa ISO** — **PASS** (sudah dites dan berfungsi).
